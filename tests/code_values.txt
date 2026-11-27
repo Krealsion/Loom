@@ -71,6 +71,7 @@ kConsoleTapCapacity             include/zen/console/console.hpp           kConso
 kConsoleAskCapacity             include/zen/console/console.hpp           kConsoleAskCapacity
 kConsoleBufferCapacity          include/zen/console/console.hpp           kConsoleBufferCapacity
 kConsoleBufferBytes             include/zen/console/console.hpp           kConsoleBufferBytes
+kMaxPendingDeliveredBytes       include/zen/bridge/remote_console.hpp     kMaxPendingDeliveredBytes
 
 # ---- the terminal session and its transcript
 kTranscriptCapacity             include/zen/terminal/transcript.hpp       kTranscriptCapacity

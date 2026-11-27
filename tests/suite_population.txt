@@ -45,7 +45,7 @@ recorder           portable  31
 logger             portable  15
 component          portable  20
 pixel              portable  12
-bridge             portable  39
+bridge             portable  41
 bridge             posix     8
 kernel             kernel    142
 kernel             posix     2

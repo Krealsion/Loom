@@ -2238,6 +2238,100 @@ TEST_CASE("the absent-schema memo is bounded — a host cannot grow it forever")
     CHECK(RemoteConsoleStorageProbe::pending(rc) == 0);
 }
 
+TEST_CASE("the client bounds the bytes its unknown-schema replies hold, and says each it drops") {
+    // Each waiting reply may be a whole frame, so a host that never answers Describe could make the
+    // client hold kMaxPendingDelivered frames of up to kMaxFrameLen bytes by count alone.
+    const std::pair<socket_t, socket_t> pair = two_sockets();
+    RemoteConsole rc(pair.first, /*handshake_timeout_ms=*/0);
+    BridgeChannel host(pair.second);
+    welcome(rc, host);
+    const auto blob_schema =
+        loom::SchemaBuilder("NopeUnknownBlob", 1).field("data", loom::Kind::Bytes).build();
+    const auto reply = [&](std::size_t bytes) {
+        loom::Value v(blob_schema);
+        v.set("data", loom::Cell::bytes(loom::Bytes(bytes, std::uint8_t{'r'})));
+        return make_delivered_frame(loom::serialize(v));
+    };
+    const auto overflows = [&] {
+        std::size_t n = 0;
+        for (const TapEvent& e : rc.tap()) {
+            if (e.kind == "BridgeRefused" &&
+                e.refusal.find("kMaxPendingDeliveredBytes") != std::string::npos) {
+                ++n;
+            }
+        }
+        return n;
+    };
+    // Each pushed and taken before the next, so the count settles one reply at a time.
+    const auto deliver = [&](std::size_t bytes, std::size_t pending, std::size_t refused) {
+        host.queue(BridgeOp::Delivered, reply(bytes));
+        return wait_until(
+            [&] {
+                host.flush();
+                rc.pump();
+                std::vector<BridgeIncoming> ignored; // the Describes, never answered
+                host.poll(ignored);
+                return RemoteConsoleStorageProbe::pending(rc) == pending && overflows() == refused;
+            },
+            10000);
+    };
+    const std::size_t fifth = RemoteConsole::kMaxPendingDeliveredBytes / 5;
+    // Four fifths of the bound wait, well under kMaxPendingDelivered...
+    for (std::size_t i = 1; i <= 4; ++i) {
+        REQUIRE(deliver(fifth, i, 0));
+    }
+    // ...and a fifth fifth would pass it, framed and serialized as it is: dropped, said, and the
+    // four still owed. A small one still fits.
+    CHECK(deliver(fifth, 4, 1));
+    CHECK(deliver(64, 5, 1));
+    CHECK(RemoteConsoleStorageProbe::pending(rc) < RemoteConsole::kMaxPendingDelivered);
+    CHECK(rc.buffer_size() == 0);
+}
+
+TEST_CASE("an unknown-schema reply larger than the bound is held alone, and nothing joins it") {
+    // Any reply a frame can carry is still shown once its schema arrives, so one that comes while
+    // nothing waits is held whatever its size; while it waits, it is all the client holds.
+    const std::pair<socket_t, socket_t> pair = two_sockets();
+    RemoteConsole rc(pair.first, /*handshake_timeout_ms=*/0);
+    BridgeChannel host(pair.second);
+    welcome(rc, host);
+    const auto blob_schema =
+        loom::SchemaBuilder("NopeUnknownBlob", 1).field("data", loom::Kind::Bytes).build();
+    const auto reply = [&](std::size_t bytes) {
+        loom::Value v(blob_schema);
+        v.set("data", loom::Cell::bytes(loom::Bytes(bytes, std::uint8_t{'r'})));
+        return make_delivered_frame(loom::serialize(v));
+    };
+    host.queue(BridgeOp::Delivered, reply(RemoteConsole::kMaxPendingDeliveredBytes + 1024));
+    REQUIRE(wait_until(
+        [&] {
+            host.flush();
+            rc.pump();
+            std::vector<BridgeIncoming> ignored;
+            host.poll(ignored);
+            return RemoteConsoleStorageProbe::pending(rc) == 1;
+        },
+        10000));
+    host.queue(BridgeOp::Delivered, reply(16));
+    bool said = false;
+    REQUIRE(wait_until(
+        [&] {
+            host.flush();
+            rc.pump();
+            std::vector<BridgeIncoming> ignored;
+            host.poll(ignored);
+            for (const TapEvent& e : rc.tap()) {
+                if (e.kind == "BridgeRefused" &&
+                    e.refusal.find("kMaxPendingDeliveredBytes") != std::string::npos) {
+                    said = true;
+                }
+            }
+            return said;
+        },
+        10000));
+    CHECK(RemoteConsoleStorageProbe::pending(rc) == 1);
+}
+
 TEST_SUITE_END();
 
 namespace linkcall {

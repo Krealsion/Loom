@@ -75,6 +75,13 @@ public:
     /// dropped and surfaced, never an older one evicted.
     static constexpr std::size_t kMaxPendingDelivered = 64;
 
+    /// The most payload bytes those waiting frames hold together, since each may be a whole frame
+    /// (`kMaxFrameLen`). They wait to join the reply buffer, which keeps `kConsoleBufferBytes`, so
+    /// they hold no more than it does. A reply that arrives while none waits is held whatever its
+    /// size, so any reply a frame can carry is still shown; past that, one that would carry what
+    /// waits beyond this bound is dropped and surfaced as one past `kMaxPendingDelivered` is.
+    static constexpr std::uint64_t kMaxPendingDeliveredBytes = kConsoleBufferBytes;
+
     /// The most "the host has no such schema" answers the client remembers. A pure memo: its only
     /// job is to spare a repeated Describe round-trip and to let a blocked fetch give up. A host
     /// can drive it — every Delivered naming a novel unknown shape adds one — so it cannot be a
