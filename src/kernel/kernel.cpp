@@ -908,6 +908,8 @@ static ZenStatus sense_status_of(loom::SenseRefusal why) {
     case loom::SenseRefusal::RoleNotHeld:
         return ZEN_ERR_SENSE_ROLE_NOT_HELD;
     case loom::SenseRefusal::GateRefused:
+    // a claim in another definition than the one this name and version resolves to here
+    case loom::SenseRefusal::OtherDefinition:
         return ZEN_ERR_REFUSED;
     case loom::SenseRefusal::None:
         break;

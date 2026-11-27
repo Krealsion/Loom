@@ -7322,6 +7322,75 @@ ZEN_BOXED_TWIN("a boxed observation reports the exact authored role identity: a 
                "bytes crosses whole",
                sense_role_verbatim, ZEN_BOX_SENSES)
 
+// ---- a native reader of a contained claimant's claim, in another definition of its shape ----
+// The claimant's manifest declares SenseHealth v1 as {hp}, and the host admits its claim at that.
+// A native reader built against another header holds SenseHealth v1 as {hp, armor}, declared
+// nowhere, so nothing compared the two before the reading. Handed over, the boxed claimant's value
+// would make the reader's `from_value` read an `armor` that is not there, in the host's process.
+
+namespace {
+
+struct ArmoredSenseHealth {
+    std::int64_t hp = 0;
+    std::int64_t armor = 0;
+    using ZenSelf = ArmoredSenseHealth;
+    static constexpr const char* zen_name = "SenseHealth";
+    static constexpr std::uint32_t zen_version = 1;
+    template <int ZenLazy = 0>
+    static auto zen_fields() {
+        return std::make_tuple(ZEN_FIELD(hp), ZEN_FIELD(armor));
+    }
+};
+
+/// Reads `watch`'s claim in its own definition and in the claimant's, at each delivery.
+struct ArmoredHealthReader : ProbeWeave {
+    ArmoredHealthReader() : ProbeWeave({ping_schema()}) {}
+    void handle(const Message& in, Bus& bus) override {
+        ProbeWeave::handle(in, bus);
+        armored = bus.observe(watch, schema_of<ArmoredSenseHealth>());
+        plain = bus.observe(watch, sensehealth_v1());
+    }
+    WeaveId watch{};
+    SenseReading armored{};
+    SenseReading plain{};
+};
+
+} // namespace
+
+static void sense_other_definition(const char* image) {
+    Switchboard bus;
+    Kernel kernel(bus, sbfx::fixture_admission());
+    LoadResult dyn = kernel.load("sensor", image, "",
+                                 Grant{}.allow_any().allow_observe("SenseHealth", 1));
+    REQUIRE_MESSAGE(dyn.ok, dyn.error);
+    bus.send(dyn.id, Message(ping(42), WeaveId{}, dyn.id, 0));
+    bus.drain_until_idle();
+    REQUIRE(sense_window(bus, dyn.id).claimed);
+
+    auto owned = std::make_unique<ArmoredHealthReader>();
+    ArmoredHealthReader* reader = owned.get();
+    reader->watch = dyn.id;
+    const WeaveId rid =
+        bus.register_weave(std::move(owned), Grant{}.allow_observe("SenseHealth", 1));
+    bus.send(rid, Message(ping(1)));
+    bus.drain_until_idle();
+
+    CHECK_FALSE(reader->armored);
+    CHECK(reader->armored.refusal == SenseRefusal::OtherDefinition);
+    CHECK_FALSE(reader->armored.value.has_value());
+    CHECK(reader->armored.by.author == dyn.id); // whose claim it is
+    REQUIRE(reader->plain);
+    CHECK(reader->plain.value->get("hp")->as_int() == 42);
+}
+
+TEST_CASE("a native reader is refused a loaded claimant's claim in another definition of its "
+          "shape, naming the claimant, and is never handed it as its own") {
+    sense_other_definition(ZEN_SO_SENSES);
+}
+ZEN_BOXED_TWIN("a native reader is refused a boxed claimant's claim in another definition of its "
+               "shape, naming the claimant, and is never handed it as its own",
+               sense_other_definition, ZEN_BOX_SENSES)
+
 // The generation facts must cross the seam SEPARATELY: `author_life_is_current` and
 // `author_incarnation_is_current` disagree across a live replacement, so a dynamic reader
 // that collapses them, or drops the second, reports a predecessor's claim as the current

@@ -317,8 +317,9 @@ public:
     }
 
     /// The latest claim `author` made personally of `shape`. The schema is passed, not just its
-    /// name and version, so a reading crossing the dynamic seam is re-admitted against the
-    /// reader's own definition.
+    /// name and version, so a reading is in the reader's own definition: a claim of another
+    /// definition of this name and version is refused `OtherDefinition` in-process, and across
+    /// the dynamic seam the bytes are re-admitted against the reader's.
     virtual SenseReading observe(WeaveId author, std::shared_ptr<const Schema> shape) {
         (void)author;
         (void)shape;

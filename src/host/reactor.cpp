@@ -250,6 +250,17 @@ struct Reactor::Impl {
                 tell(o);
                 continue;
             }
+            if (!same_identity(r.value->schema(), *schema_of<WaitSet>())) {
+                // The holder declared this name and version in a definition of its own, and read
+                // as the wait's own it would promise fields it does not hold.
+                o.set = WaitSet{};
+                o.held = false;
+                o.why = "it claims " + std::string(WaitSet::zen_name) + " version " +
+                        std::to_string(version) +
+                        " in another definition than the wait reads, so the wait cannot read it";
+                tell(o);
+                continue;
+            }
             o.set = from_value<WaitSet>(*r.value);
             std::string why;
             if (o.refused && o.refused_revision == o.revision) {

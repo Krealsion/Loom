@@ -103,6 +103,48 @@ public:
     SenseClaimResult as_role_claim{};
 };
 
+/// `Health` v1 and `Status` v1 as a reader built against another header holds them: the same name
+/// and version, and a field the claimant's definitions never had. Spelled by hand, as a second
+/// `ZEN_SHAPE` of one name cannot be.
+struct ArmoredHealth {
+    std::int64_t hp = 0;
+    std::int64_t armor = 0;
+    using ZenSelf = ArmoredHealth;
+    static constexpr const char* zen_name = "Health";
+    static constexpr std::uint32_t zen_version = 1;
+    template <int ZenLazy = 0>
+    static auto zen_fields() {
+        return std::make_tuple(ZEN_FIELD(hp), ZEN_FIELD(armor));
+    }
+};
+struct LoudStatus {
+    std::string text;
+    std::int64_t volume = 0;
+    using ZenSelf = LoudStatus;
+    static constexpr const char* zen_name = "Status";
+    static constexpr std::uint32_t zen_version = 1;
+    template <int ZenLazy = 0>
+    static auto zen_fields() {
+        return std::make_tuple(ZEN_FIELD(text), ZEN_FIELD(volume));
+    }
+};
+
+/// A reader of both claims in its own definitions, and of `Health` in the claimant's. It keeps
+/// the readings and converts none of them: a conversion is what the door must make safe.
+class OtherDefinitionReader : public WeaveBase<OtherDefinitionReader, WatcherState,
+                                               Accept<ReaderTick>> {
+public:
+    void on(const ReaderTick&, Mail& mail) {
+        armored.push_back(mail.latest<ArmoredHealth>(watch));
+        loud.push_back(mail.latest_from_role<LoudStatus>("station"));
+        plain.push_back(mail.latest<Health>(watch));
+    }
+    WeaveId watch{};
+    std::vector<SenseReading> armored;
+    std::vector<SenseReading> loud;
+    std::vector<SenseReading> plain;
+};
+
 /// Register a weave and hand back its raw pointer, the way these tests want it.
 template <class W, class... Args>
 std::pair<WeaveId, W*> put(Switchboard& bus, Grant grant, std::string role, Args&&... args) {
@@ -525,6 +567,50 @@ TEST_CASE("an authorized reader is authorized per SHAPE — the rule it holds, n
     CHECK(bus.observe_as(reader, oid, "Status", 1));  // the granted shape
     CHECK(bus.observe_as(reader, pid, "Health", 1).refusal == SenseRefusal::NotAuthorized);
     CHECK(bus.observe_role_as(reader, "station", "Status", 1).refusal == SenseRefusal::NoClaim);
+}
+
+TEST_CASE("a claim of another definition of the reader's shape is refused to that reader, naming "
+          "whose claim it is, and is never handed over as the reader's own") {
+    // A claim is admitted at its claimant's declaration, and the reader's shape is declared
+    // nowhere, so nothing compared the two before the reading. Handed over, the claim's value
+    // would read as the reader's shape while lacking `armor`, and `from_value` would read a field
+    // that is not there.
+    Switchboard bus;
+    auto [pid, producer] = put<Producer>(bus, Grant{}, "");
+    (void)producer;
+    auto [oid, holder] = put<RoleHolder>(bus, Grant{}, "station");
+    holder->role = "station";
+    auto [rid, reader] = put<OtherDefinitionReader>(bus, observer_of_health(), "");
+    reader->watch = pid;
+
+    bus.send(pid, Message(to_value(Damage{4})));
+    bus.send(oid, Message(to_value(ClaimAsRole{"steady"})));
+    bus.send(rid, Message(to_value(ReaderTick{1})));
+    bus.drain_until_idle();
+
+    REQUIRE(reader->armored.size() == 1);
+    const SenseReading& armored = reader->armored[0];
+    CHECK_FALSE(armored);
+    CHECK(armored.refusal == SenseRefusal::OtherDefinition);
+    CHECK_FALSE(armored.value.has_value());
+    CHECK(armored.by.author == pid); // whose claim it is, which the reader may read
+    CHECK(armored.by.revision == 1);
+    CHECK(armored.by.schema_name == "Health");
+    CHECK(std::string(name_of(armored.refusal)) == "OtherDefinition");
+
+    REQUIRE(reader->loud.size() == 1);
+    const SenseReading& loud = reader->loud[0];
+    CHECK(loud.refusal == SenseRefusal::OtherDefinition);
+    CHECK_FALSE(loud.value.has_value());
+    CHECK(loud.by.author == oid);
+    CHECK(loud.by.role == "station");
+
+    // The claimant's own definition reads the same claim as ever, and the host's ungated read by
+    // name and version still returns the claim as claimed.
+    REQUIRE(reader->plain.size() == 1);
+    REQUIRE(reader->plain[0]);
+    CHECK(hp_of(reader->plain[0]) == 96);
+    CHECK(bus.observe(pid, "Health", 1));
 }
 
 TEST_CASE("claiming as a role you do not hold is refused, and NOTHING is stored — never "
