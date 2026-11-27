@@ -72,7 +72,7 @@ call_loaded        kernel    6
 admission          kernel    21
 joint              kernel    24
 session            portable  13
-observe            portable  15
+observe            portable  17
 runs               runs      12
 windows_loader     windows   8
 box                box       14

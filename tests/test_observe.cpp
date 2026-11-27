@@ -42,13 +42,32 @@ struct ObsSay {
     ZEN_SHAPE(ObsSay, 1, ZEN_FIELD(ticks), ZEN_FIELD(levels), ZEN_FIELD(from));
 };
 
+/// Two states whose occurrences carry a payload of any size, for the bytes a relay holds.
+struct ObsBig {
+    loom::Bytes data;
+    ZEN_SHAPE(ObsBig, 1, ZEN_FIELD(data));
+};
+
+struct ObsWide {
+    loom::Bytes data;
+    ZEN_SHAPE(ObsWide, 1, ZEN_FIELD(data));
+};
+
+/// Publish one ObsBig (`wide` 0) or ObsWide (`wide` 1) carrying `bytes` payload bytes.
+struct ObsBlob {
+    std::int64_t wide = 0;
+    std::int64_t bytes = 0;
+    ZEN_SHAPE(ObsBlob, 1, ZEN_FIELD(wide), ZEN_FIELD(bytes));
+};
+
 struct ProducerState {
     std::int64_t recipients = 0; ///< how many listeners the last publication reached
     ZEN_SHAPE(ProducerState, 1, ZEN_FIELD(recipients));
 };
 
-class Producer final : public loom::WeaveBase<Producer, ProducerState, loom::Accept<ObsSay>,
-                                              loom::Emit<ObsTick, ObsLevel>> {
+class Producer final
+    : public loom::WeaveBase<Producer, ProducerState, loom::Accept<ObsSay, ObsBlob>,
+                             loom::Emit<ObsTick, ObsLevel, ObsBig, ObsWide>> {
 public:
     void on(const ObsSay& s, loom::Mail& mail) {
         for (std::int64_t i = 0; i < s.ticks; ++i) {
@@ -57,6 +76,11 @@ public:
         for (std::int64_t i = 0; i < s.levels; ++i) {
             state_.recipients = static_cast<std::int64_t>(mail.publish(ObsLevel{s.from + i}));
         }
+    }
+    void on(const ObsBlob& b, loom::Mail& mail) {
+        loom::Bytes data(static_cast<std::size_t>(b.bytes), std::uint8_t{'b'});
+        state_.recipients = static_cast<std::int64_t>(
+            b.wide != 0 ? mail.publish(ObsWide{std::move(data)}) : mail.publish(ObsBig{std::move(data)}));
     }
     std::int64_t recipients() const { return state_.recipients; }
 };
@@ -171,10 +195,37 @@ struct Rig {
         (void)bus.send(producer_id, loom::Message(loom::to_value(ObsSay{ticks, levels, from})));
         bus.drain_until_idle();
     }
+
+    void blob(bool wide, std::uint64_t bytes) {
+        (void)bus.send(producer_id, loom::Message(loom::to_value(
+                                        ObsBlob{wide ? 1 : 0, static_cast<std::int64_t>(bytes)})));
+        bus.drain_until_idle();
+    }
+
+    /// Acknowledge `sub`'s only subscription through `through`.
+    void ack(loom::WeaveId who, const Subscriber& sub, std::int64_t through) {
+        ob::Acknowledge a;
+        a.subscription = sub.subscribed.at(0).subscription;
+        a.relay = sub.subscribed.at(0).relay;
+        a.through = through;
+        ask(who, a);
+    }
 };
 
 ob::ShapeRef tick_ref() { return ob::ShapeRef{"ObsTick", 1}; }
 ob::ShapeRef level_ref() { return ob::ShapeRef{"ObsLevel", 1}; }
+ob::ShapeRef big_ref() { return ob::ShapeRef{"ObsBig", 1}; }
+ob::ShapeRef wide_ref() { return ob::ShapeRef{"ObsWide", 1}; }
+
+/// How many payload bytes an observation of ObsBig or ObsWide carried.
+std::size_t data_of(const ob::Observed& o) {
+    const std::string bytes(o.payload.begin(), o.payload.end());
+    const std::shared_ptr<const loom::Schema> shape =
+        o.shape == "ObsWide" ? loom::schema_of<ObsWide>() : loom::schema_of<ObsBig>();
+    loom::Admission a = loom::admit(loom::parse(bytes), shape);
+    REQUIRE(a.ok());
+    return a.value().get("data")->as_bytes().size();
+}
 
 ob::ObservePolicy allow_all() {
     return [](const ob::ObserveRequest&) { return ob::ObserveVerdict::allow(); };
@@ -345,6 +396,97 @@ TEST_CASE("observe: past the window, occurrences become one counted Gap and a la
     CHECK(rows[0].coalesced == 2);
     CHECK(rows[0].said == 4);
     CHECK(rows[0].acked == 2);
+}
+
+TEST_CASE("observe: what a shut window holds is bounded in payload bytes, and a newest that does not fit is said as a Gap") {
+    Rig rig(allow_all());
+    loom::WeaveId slow_id{};
+    loom::WeaveId quick_id{};
+    Subscriber* slow = rig.subscriber(&slow_id);
+    Subscriber* quick = rig.subscriber(&quick_id);
+    rig.ask(slow_id, rig.want({big_ref(), wide_ref()}, 1, {"ObsBig", "ObsWide"}));
+    rig.ask(quick_id, rig.want({big_ref(), wide_ref()}, 0, {"ObsBig", "ObsWide"}));
+    REQUIRE(slow->subscribed.size() == 1);
+    REQUIRE(quick->subscribed.size() == 1);
+    const std::uint64_t share = ob::kMaxHeldBytesPerSubscription;
+
+    rig.blob(false, 16); // told at once, and the slow window of 1 is shut
+    REQUIRE(slow->observed.size() == 1);
+    rig.blob(false, share * 3 / 4); // held: the slow subscription's newest ObsBig
+    rig.blob(true, share / 2);      // would carry what it holds past its share: dropped
+    rig.blob(true, share / 8);      // fits beside the held ObsBig: held
+    // A newer ObsBig of the whole share does not fit beside the held ObsWide. The ObsBig it would
+    // have replaced is no longer the newest, so it goes too, and is never told as if it were.
+    rig.blob(false, share);
+    CHECK(slow->observed.size() == 1);
+    CHECK(slow->gaps.empty());
+
+    rig.ack(slow_id, *slow, 1);
+    REQUIRE(slow->gaps.size() == 1);
+    CHECK(slow->gaps[0].seq == 2);
+    CHECK(slow->gaps[0].lost == 3);
+    CHECK(slow->gaps[0].reason.find("3 of them") != std::string::npos);
+    CHECK(slow->gaps[0].reason.find("kMaxHeldBytesPerSubscription") != std::string::npos);
+    rig.ack(slow_id, *slow, 2);
+    REQUIRE(slow->observed.size() == 2);
+    CHECK(slow->observed[1].seq == 3);
+    CHECK(slow->observed[1].shape == "ObsWide");
+    CHECK(data_of(slow->observed[1]) == share / 8);
+    rig.ack(slow_id, *slow, 3);
+    CHECK(slow->observed.size() == 2); // nothing else was held
+    CHECK(slow->gaps.size() == 1);
+
+    // A subscription whose window stands open holds nothing and is told every one, the occurrence
+    // of the whole share included: the bound is on what waits for a subscriber, and the slow
+    // subscription's spending took nothing from it.
+    REQUIRE(quick->observed.size() == 5);
+    CHECK(quick->gaps.empty());
+    CHECK(data_of(quick->observed[4]) == share);
+
+    const std::vector<ob::StatusRow> rows = rig.relay->rows();
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].lost == 3);
+    CHECK(rows[1].lost == 0);
+}
+
+TEST_CASE("observe: each subscription's share of the held bytes is its own, so a full one leaves another whole") {
+    Rig rig(allow_all());
+    loom::WeaveId a_id{};
+    loom::WeaveId b_id{};
+    Subscriber* a = rig.subscriber(&a_id);
+    Subscriber* b = rig.subscriber(&b_id);
+    rig.ask(a_id, rig.want({big_ref()}, 1, {"ObsBig"}));
+    rig.ask(b_id, rig.want({wide_ref()}, 1, {"ObsWide"}));
+    const std::uint64_t share = ob::kMaxHeldBytesPerSubscription;
+    rig.blob(false, 16);
+    rig.blob(true, 16); // both windows of 1 are shut now
+    // Each fills its own share to within a few KiB, and neither is dropped for the other. A newer
+    // ObsBig of the same size replaces the held one, which leaves its room as it goes.
+    rig.blob(false, share - 4096);
+    rig.blob(true, share - 4096);
+    rig.blob(false, share - 4096);
+    rig.ack(a_id, *a, 1);
+    rig.ack(b_id, *b, 1);
+    REQUIRE(a->observed.size() == 2);
+    REQUIRE(b->observed.size() == 2);
+    CHECK(data_of(a->observed[1]) == share - 4096);
+    CHECK(a->observed[1].coalesced == 1);
+    CHECK(data_of(b->observed[1]) == share - 4096);
+    // What was told left the share whole again: the windows are shut once more, and as much again
+    // is held for each, the replaced and the told occurrences counted no longer.
+    rig.blob(false, share - 4096);
+    rig.blob(true, share - 4096);
+    rig.ack(a_id, *a, 2);
+    rig.ack(b_id, *b, 2);
+    REQUIRE(a->observed.size() == 3);
+    REQUIRE(b->observed.size() == 3);
+    CHECK(data_of(a->observed[2]) == share - 4096);
+    CHECK(data_of(b->observed[2]) == share - 4096);
+    CHECK(a->gaps.empty());
+    CHECK(b->gaps.empty());
+    // The relay's whole bound is the shares together, one for each subscription it may hold.
+    CHECK(ob::kMaxHeldBytes == share * ob::kMaxSubscriptions);
+    CHECK(ob::kMaxHeldBytes == loom::Switchboard::kMaxPendingBytesPerSender);
 }
 
 TEST_CASE("observe: an acknowledgement for another's subscription, or a number never said, is refused") {
