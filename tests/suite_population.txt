@@ -45,7 +45,7 @@ recorder           portable  31
 logger             portable  15
 component          portable  20
 pixel              portable  12
-bridge             portable  39
+bridge             portable  41
 bridge             posix     8
 kernel             kernel    143
 kernel             posix     2
@@ -72,7 +72,7 @@ call_loaded        kernel    6
 admission          kernel    21
 joint              kernel    24
 session            portable  13
-observe            portable  15
+observe            portable  17
 runs               runs      12
 windows_loader     windows   8
 box                box       15

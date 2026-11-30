@@ -71,6 +71,7 @@ kConsoleTapCapacity             include/zen/console/console.hpp           kConso
 kConsoleAskCapacity             include/zen/console/console.hpp           kConsoleAskCapacity
 kConsoleBufferCapacity          include/zen/console/console.hpp           kConsoleBufferCapacity
 kConsoleBufferBytes             include/zen/console/console.hpp           kConsoleBufferBytes
+kMaxPendingDeliveredBytes       include/zen/bridge/remote_console.hpp     kMaxPendingDeliveredBytes
 
 # ---- the terminal session and its transcript
 kTranscriptCapacity             include/zen/terminal/transcript.hpp       kTranscriptCapacity
@@ -88,6 +89,8 @@ kMaxPerSubscriber               include/zen/observe/relay.hpp             kMaxPe
 kDefaultWindow                  include/zen/observe/relay.hpp             kDefaultWindow
 kMaxWindow                      include/zen/observe/relay.hpp             kMaxWindow
 kMaxSubscriptions               include/zen/observe/relay.hpp             kMaxSubscriptions
+kMaxHeldBytes                   include/zen/observe/relay.hpp             kMaxHeldBytes
+kMaxHeldBytesPerSubscription    include/zen/observe/relay.hpp             kMaxHeldBytesPerSubscription
 
 # ---- the host, its line reader, its door and its link
 kHeldInputBytes                 include/zen/host/line_input.hpp           kHeldInputBytes
