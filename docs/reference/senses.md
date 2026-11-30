@@ -73,7 +73,21 @@ NotAuthorized   the reader's grant does not permit observing this shape
 Undeclared      (claim side) the shape is not in Claims<...>
 RoleNotHeld   (claim side) the claimant does not hold that role
 GateRefused     (claim side) the value did not pass the gate
+OtherDefinition the claim is of another definition of this name and version
 ```
+
+**A reading is in the reader's own definition**, which is what makes
+`from_value` above safe: that conversion assumes a value the gate admitted at
+the reader's shape. A claim is admitted at its claimant's declaration, and the
+shape a reader passes is declared nowhere, so under one name and version the two
+can differ — a reader built against another header, or a claimant that
+registered its own definition first. The weave's door compares them
+(`same_identity`) and refuses a claim of the other definition `OtherDefinition`,
+keeping `by`, so the reader can say whose claim it could not read; a loaded or
+boxed reader re-admits the claim's bytes against its own definition instead
+([SENSE-05](../laws/sense-laws.md)). The host's own `observe` by name and
+version is ungated and returns the claim as claimed: a host reading it as a
+shape of its own compares the two first.
 
 ## When a claim becomes visible
 

@@ -247,6 +247,31 @@ public:
     std::vector<Waited> heard;
 };
 
+/// Today's version of `WaitSet` in a definition of its holder's own: the same name and version,
+/// and none of the fields the wait reads but its handles. Whoever registers a name and version
+/// first defines it, and nothing else here declares `WaitSet`.
+struct OtherWaitSet {
+    std::vector<std::int64_t> handles;
+
+    using ZenSelf = OtherWaitSet;
+    static constexpr const char* zen_name = "loom.host.WaitSet";
+    static constexpr std::uint32_t zen_version = 2;
+    static auto zen_fields() { return std::make_tuple(ZEN_FIELD(handles)); }
+};
+
+/// A source that claims `OtherWaitSet` and accepts today's answer.
+class OtherDefinitionSource final
+    : public WeaveBase<OtherDefinitionSource, SourceState, Accept<ClaimYourWait, Waited>, Emit<>,
+                       Claims<OtherWaitSet>> {
+public:
+    void on(const ClaimYourWait&, Mail& mail) { (void)mail.as_role(role).claim(set); }
+    void on(const Waited& w, Mail&) { heard.push_back(w); }
+
+    std::string role;
+    OtherWaitSet set;
+    std::vector<Waited> heard;
+};
+
 /// A FAR PARTICIPANT that counts what reaches it.
 class Catcher final : public WeaveBase<Catcher, SourceState, Accept<Waited>, Emit<>> {
 public:
@@ -912,6 +937,43 @@ TEST_CASE("a source that claims only the first version is not held, never woken,
     CHECK(woke.roles == 0);
     CHECK(took >= 40);
     CHECK(refused.size() == 1);
+}
+
+TEST_CASE("a source that claims today's version in another definition is not held, never woken, "
+          "and is told why, and the wait never reads the claim as its own") {
+    // Read as the wait's own `WaitSet`, the claim would lack `writable` and `messages`, and the
+    // host's own conversion would read fields that are not there.
+    Switchboard bus;
+    Signal sig;
+    sig.set(); // ready from the start: a wait holding it would end at once
+    auto owned = std::make_unique<OtherDefinitionSource>();
+    OtherDefinitionSource* src = owned.get();
+    src->role = "test.other";
+    src->set.handles = {sig.handle()};
+    const WeaveId id = bus.register_weave(std::move(owned), Grant{}, "test.other");
+    src->zen_set_self(id);
+    bus.send(id, Message(to_value(ClaimYourWait{})));
+    Reactor wait(bus);
+    wait.trust("test.other");
+    Reactor::Woke woke;
+    (void)turn(bus, wait, 0, &woke);
+    CHECK(woke.roles == 0);
+    (void)bus.pump_pending();
+    const Reactor::Source s = wait.sources().front();
+    CHECK(s.claimed);
+    CHECK_FALSE(s.held);
+    CHECK(s.why.find("another definition") != std::string::npos);
+    REQUIRE(src->heard.size() == 1);
+    CHECK_FALSE(src->heard.front().held);
+    CHECK(src->heard.front().why.find("another definition") != std::string::npos);
+
+    // Not held, so its ready handle ends no wait, and it is told once, not at every turn.
+    const std::int64_t took = turn(bus, wait, 60, &woke);
+    (void)bus.pump_pending();
+    CHECK(woke.deadline);
+    CHECK(woke.roles == 0);
+    CHECK(took >= 40);
+    CHECK(src->heard.size() == 1);
 }
 
 TEST_CASE("a source that claims the first version and accepts today's answer is told why it is "

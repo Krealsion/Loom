@@ -541,7 +541,9 @@ public:
     SenseClaimResult role_claim_as(WeaveId claimant, std::string_view as_role, Value value);
 
     /// The latest claim `author` made personally of this shape, gated by `reader`'s grant. The
-    /// value is a copy the caller owns.
+    /// value is a copy the caller owns, and is the claim as claimed, in its claimant's definition:
+    /// a caller holding only a name and a version compares that with its own (`same_identity`)
+    /// before reading it as its own, as a weave's `observe` does for it.
     SenseReading observe_as(WeaveId reader, WeaveId author, std::string_view shape_name,
                             std::uint32_t shape_version) const;
 
@@ -1157,10 +1159,12 @@ private:
             return sb_.release_role(self_, role);
         }
         SenseReading observe(WeaveId author, std::shared_ptr<const Schema> shape) override {
-            return sb_.observe_as(self_, author, shape->name(), shape->version());
+            return in_readers_shape(sb_.observe_as(self_, author, shape->name(), shape->version()),
+                                    *shape);
         }
         SenseReading observe_role(std::string_view role, std::shared_ptr<const Schema> shape) override {
-            return sb_.observe_role_as(self_, role, shape->name(), shape->version());
+            return in_readers_shape(
+                sb_.observe_role_as(self_, role, shape->name(), shape->version()), *shape);
         }
         CallResult call(std::string_view role, Value argument,
                         std::shared_ptr<const Schema> output) override {
@@ -1196,6 +1200,18 @@ private:
         }
 
     private:
+        /// A reading is handed to a weave only in the shape that weave reads it in. A claim is
+        /// admitted at its claimant's declaration, and a reader's shape is declared nowhere, so
+        /// two definitions of one name and version can meet here; the claim of the other one is
+        /// refused `OtherDefinition`, its authorship kept, rather than read as the reader's own.
+        static SenseReading in_readers_shape(SenseReading r, const Schema& reader) {
+            if (r.value.has_value() && !same_identity(r.value->schema(), reader)) {
+                r.refusal = SenseRefusal::OtherDefinition;
+                r.value.reset();
+            }
+            return r;
+        }
+
         Switchboard& sb_;
         WeaveId self_;
     };

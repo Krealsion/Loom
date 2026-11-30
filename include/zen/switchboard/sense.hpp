@@ -43,6 +43,11 @@ enum class SenseRefusal : std::uint8_t {
     RoleNotHeld,
     /// The value did not pass the gate for the shape it claimed (claim side).
     GateRefused,
+    /// The claim is of another definition of this name and version than the reader's own
+    /// (`same_identity` says no), so it is not handed over: read as the reader's shape it would
+    /// promise fields it does not hold, and a typed read of it (`from_value`) would read past
+    /// them. `by` still names whose claim it is, since the reader may read that much.
+    OtherDefinition,
 };
 
 const char* name_of(SenseRefusal r) noexcept;
