@@ -47,6 +47,11 @@ clearer and smaller does.
    there when wanted and silent when not.
 10. The required path is short: the contributor's guide and the code being changed. Everything
     else is reference, read when a question needs it.
+11. Text says what holds, in positive words. A guideline is said as what to do, a default as what
+    it is, an allowance as what may be done, and a fact as what holds. A negative is kept for a hard
+    line, where the refusal is the point: a security fence, a law that forbids. A sentence that
+    names what is denied leaves its reader to infer what is wanted, and a denial written as style
+    can harden, by accident, into a rule.
 
 ## Where two principles meet
 
@@ -66,6 +71,8 @@ clearer and smaller does.
   the fact from its owner.
 - **7 and 10.** Joining the agent's material to the contributor's guide makes the guide long. Only
   what serves any task is required reading, and the rest is reference.
+- **4 and 11.** A comment that says what the code must not become is a hard line: the refusal is
+  its point, and it is said as a refusal.
 
 ## The shape
 
