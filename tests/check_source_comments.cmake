@@ -35,9 +35,9 @@ set(ZEN_COMMENT_GLOBS *.h *.hpp *.ipp *.inl *.c *.cc *.cpp *.cxx *.py *.sh CMake
 # documents a public API and is spared this rule alone.
 set(ZEN_COMMENT_BLOCK_LIMIT 6)
 # The limit only caps size, and it is paused while the comments are rewritten to the documentation's
-# design (docs/contributing/documentation-design.md#the-checks), which asks for complete sentences
-# and lets a comment say more where its reader needs it. The self-test still proves the block count;
-# set this OFF and the tree is held to the limit again.
+# design (docs/contributing/documentation-design.md), which asks for whole sentences and lets a
+# comment take the words its reader needs (CONTRIBUTING.md, "The checks"). The self-test still
+# proves the block count; set this OFF and the tree is held to the limit again.
 set(ZEN_COMMENT_BLOCK_LIMIT_PAUSED ON)
 
 # The four characters a CMake list cannot hold, swapped for control characters no source

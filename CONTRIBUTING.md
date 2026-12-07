@@ -474,8 +474,10 @@ file and line of what it refuses:
   too, as their comments are; the three checks whose self-tests must spell ids are spared that
   reading. It reads each `TEST_CASE` and `SUBCASE` name, every one on a line: one holding a
   private id or a label (`J1:`, `S3b`), or a `TEST_CASE` name another case already has in the one
-  test binary, is refused. Its limit on a comment block's lines is paused
-  ([the documentation's design](docs/contributing/documentation-design.md#the-checks)).
+  test binary, is refused. Its limit on a comment block's lines only caps size, and it is paused
+  while the comments are rewritten to [the documentation's design](docs/contributing/documentation-design.md),
+  so a comment can take the words its reader needs; the limit comes back, if at all, once the
+  rewritten comments show what each kind needs.
 - `doc_standard` (`tests/check_doc_standard.cmake`) reads every current-facing Markdown file for
   a private id, for the development process used as a unit of time, and for a page's history in
   the few forms that told it every time they were read by hand: a heading marked retired, a note
