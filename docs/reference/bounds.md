@@ -620,7 +620,8 @@ bound that would close it belongs:
 - **The import in progress.** The clock is read before an import runs, never during it: an
   import that has begun finishes. The host's work at a door has that door's own bounds, where
   this page gives them, and a native function a module calls is not bounded in time at all
-  ([calls](messaging.md#calls-a-function-of-its-argument-alone)).
+  ([calls](messaging.md#calls-a-function-of-its-argument-alone)). Its time is the entry's all
+  the same: an entry whose import ran long is ended at the next import it calls.
 - **Compiling.** A module is compiled whole when it is first opened, in time and memory that
   grow with its size, and nothing ends a compile: `kBoxMaxModuleBytes` is its only bound. The
   imports are read from the file's bytes first, so a module importing what a box never grants
