@@ -253,6 +253,23 @@ void RemoteConsole::process(const BridgeIncoming& f) const {
                                     std::to_string(kMaxPendingDelivered) + " unknown-schema replies)");
                 break;
             }
+            std::uint64_t waiting = 0;
+            for (const std::string& held : pending_delivered_) {
+                waiting += held.size();
+            }
+            // Each may be a whole frame, so the count alone does not bound what a host can make
+            // this client hold. One held alone may be larger than the bound, and then nothing
+            // joins it.
+            if (!pending_delivered_.empty() && (waiting >= kMaxPendingDeliveredBytes ||
+                                                bytes.size() > kMaxPendingDeliveredBytes - waiting)) {
+                push_bridge_refused("dropped a reply: pending-overflow (its " +
+                                    std::to_string(bytes.size()) + " bytes beside the " +
+                                    std::to_string(waiting) +
+                                    " held by unknown-schema replies pass the " +
+                                    std::to_string(kMaxPendingDeliveredBytes) +
+                                    " bytes they may hold, kMaxPendingDeliveredBytes)");
+                break;
+            }
             std::string body;
             put_bytes(body, u.claimed_name());
             put_u32(body, u.claimed_version());

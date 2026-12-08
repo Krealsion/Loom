@@ -380,6 +380,7 @@ What the component *is*, and what it trusts: [bridge](bridge.md).
 | `kMaxSettlingPerConnection` | <!-- value kMaxSettlingPerConnection -->8<!-- /value --> | settle-requested sends one connection may have waiting on their settlement; past it the Send is refused before the bus (`SendRefused`), and so is one the bus's `kMaxFences` cannot fence |
 | `LinkWeave::kMaxOpenAsks` (the supplied host) | <!-- value kMaxOpenAsks -->16<!-- /value --> | crossings one link holds open at once; a new ask past it is told `refused` and every open one is untouched. Each open crossing holds a deferred answer, which counts against the link's own `kMaxDeferredPerWeave` and the Loom's `kMaxDeferredAnswers`, so a link keeps well inside both |
 | `kMaxPendingDelivered` (client) | <!-- value kMaxPendingDelivered -->64<!-- /value --> | pending unknown-schema replies bounded, drained on `SchemaNone`. An **active backlog**, so it is bounded by refusal (a visible `BridgeRefused`), never by eviction -- dropping the oldest would discard an obligation |
+| `kMaxPendingDeliveredBytes` (client) | <!-- value kMaxPendingDeliveredBytes MiB -->32<!-- /value --> MiB | the bytes those pending replies hold together, since each may be a whole frame: the reply buffer's own `kConsoleBufferBytes`, which they wait to join. One that arrives while none waits is held whatever its size, so any reply a frame carries can still be shown; past that, one that would carry what waits beyond the bound is refused the same way, a visible `BridgeRefused` naming the bound |
 | `kMaxAbsentSchemas` (client) | <!-- value kMaxAbsentSchemas -->64<!-- /value --> | remembered `SchemaNone` answers; FIFO, oldest evicted. A **memo**, so eviction costs at most one repeated `Describe` -- and stops a host from growing the client one entry per novel unknown shape |
 
 ## Sessions and runs
@@ -422,6 +423,7 @@ Every bound here either refuses in words or drops-and-SAYS; none makes a produce
 | `observe::kMaxPerSubscriber` | <!-- value kMaxPerSubscriber -->8<!-- /value --> | held at once for one subscriber (every run on one link is ONE far subscriber); past it refused: release one first |
 | `observe::kMaxShapes` | <!-- value kMaxShapes -->8<!-- /value --> | shapes one subscription names |
 | `observe::kDefaultWindow` / `kMaxWindow` | <!-- value kDefaultWindow -->256<!-- /value --> / <!-- value kMaxWindow -->4096<!-- /value --> | numbered words standing unacknowledged per subscription. Past it an occurrence is dropped, COUNTED and said as a `Gap` before anything later; a `latest` shape keeps only its newest, which says how many it stood for (`coalesced`) |
+| `observe::kMaxHeldBytes` / `kMaxHeldBytesPerSubscription` | <!-- value kMaxHeldBytes MiB -->64<!-- /value --> MiB / <!-- value kMaxHeldBytesPerSubscription MiB -->1<!-- /value --> MiB | the payload bytes a relay holds for `latest` shapes while windows are shut, in all, and each subscription's own share of it, never lent: one sender's byte room (`kMaxPendingBytesPerSender`), since the relay says everything it holds as one sender. A newest that does not fit beside what its subscription holds is dropped together with the one it would replace, COUNTED and said in the next `Gap`; a subscription whose window stands open holds nothing and is told occurrences of any size |
 | `LinkWeave::kMaxWatches` (the supplied host) | <!-- value kMaxWatches -->32<!-- /value --> | far subscriptions one link holds in custody, subscriptions being made and those being released for a gone asker included; past it the `Subscribe` is refused before it crosses. A gone asker's subscription is released on the host's own turn, so abandoning subscribers does not use it up |
 | `Subscription.max_pending` (Python client) | 2 × window, at least 64 | observations read here and not yet taken; past it they are dropped HERE and handed over as a local `Gap` with their count |
 | `Connection.MAX_UNCLAIMED` (Python client) | <!-- value Connection.MAX_UNCLAIMED -->1024<!-- /value --> | words for a subscription not (yet) registered here — the relay's first words can arrive with its answer; past it the oldest are let go and counted (`stray_observations`) |
@@ -508,8 +510,7 @@ sheds participants is whole again at the next read.
 ## Gate / serialization
 
 Depth and size caps make hostile input total (see
-`values-and-admission` and the fuzz suite); the UI vocabulary pins tree depth
-≤ <!-- value kMaxUiDepth -->256<!-- /value --> (`kMaxUiDepth`) and per-kind child arity.
+`values-and-admission` and the fuzz suite).
 
 | Bound | Value | Scope | Overflow behavior |
 |---|---|---|---|

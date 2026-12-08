@@ -164,6 +164,12 @@ MEANS
   reporting one as the other would send a weaver to edit the wrong thing;
 - refusal, absence and staleness stay three different answers: `NotAuthorized`,
   `NoClaim`, and a stamped stale reading;
+- a weave is handed a claim only in the definition it reads it in. A claim is
+  admitted at its claimant's declaration and a reader's shape is declared nowhere,
+  so the two can differ under one name and version; a claim of another definition
+  is refused `OtherDefinition`, its authorship kept, rather than read as the
+  reader's own. A loaded or boxed reader re-admits the claim's bytes against its
+  own definition, to the same end;
 - authorization happens **before** the lookup, so an unauthorized reader cannot
   learn whether a claim exists;
 - keys: personal claims die with the weave; role claims die when the role
@@ -181,15 +187,21 @@ DOES NOT MEAN
   per-claimant rule waits for a consumer that needs it;
 - that the host is gated: holding a `Switchboard&` is root authority, and its
   `observe` is ungated exactly as its `send` is;
+- that the host's `observe` by name and version compares definitions: it returns
+  the claim as claimed, and a host reading it as a shape of its own compares the
+  two first (`same_identity`), as the host's wait does;
 - that a dropped claim is a claim that was wrong — a role with no
   role holder simply has no current claimant, and keeping the claim would be a
   claim by nobody.
 
 PROVEN BY — `Grant::permits_observe` (its own rule vector),
 `Switchboard::observe_as` (authorization before lookup),
-`forget_personal_claims` / `forget_role_claims`; suite `sense` (the bounded
-repository and its lifetime witness, the authorization witnesses), suite `kernel` (a loaded
-reader refused without a rule; `Kernel::load`'s explicit-grant overload).
+`forget_personal_claims` / `forget_role_claims`, the weave's door
+(`WeaveBus::in_readers_shape`); suite `sense` (the bounded repository and its lifetime witness,
+the authorization witnesses, a claim of another definition), suite `kernel` (a loaded reader
+refused without a rule; `Kernel::load`'s explicit-grant overload; a native reader of a loaded
+claimant's claim in another definition, and its boxed twin in suite `box`), suite `host_reactor`
+(the wait's own read).
 
 ## SENSE-06 — A publication is shown, and what the showing came to is recorded, never assumed
 

@@ -770,24 +770,6 @@ Ticket Switchboard::refuse_now(WeaveId target, WeaveId sender, const Message& ms
 
 // ---- Senses ----------------------------------------------------------------
 
-const char* name_of(SenseRefusal r) noexcept {
-    switch (r) {
-    case SenseRefusal::None:
-        return "None";
-    case SenseRefusal::NoClaim:
-        return "NoClaim";
-    case SenseRefusal::NotAuthorized:
-        return "NotAuthorized";
-    case SenseRefusal::Undeclared:
-        return "Undeclared";
-    case SenseRefusal::RoleNotHeld:
-        return "RoleNotHeld";
-    case SenseRefusal::GateRefused:
-        return "GateRefused";
-    }
-    return "?";
-}
-
 const std::shared_ptr<const Schema>* Switchboard::declared_claim(const WeaveRecord& rec,
                                                                  std::string_view name,
                                                                  std::uint32_t version) {

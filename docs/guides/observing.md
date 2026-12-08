@@ -145,7 +145,10 @@ Get these right, in this order:
    arrive. Work the producer defers (a build, a timer) carries none: join it by the producer's own
    words (an ask number, an operation number).
 4. **A `Gap` means "cannot tell".** Occurrences can be lost — a shut window, a slow reader — and
-   each loss is said. A count that needed them is not a smaller count; it is unknown.
+   each loss is said. A count that needed them is not a smaller count; it is unknown. Even a
+   `latest` shape is held for you only within your subscription's share of what the relay holds
+   (`kMaxHeldBytesPerSubscription`), so a large newest can be lost while you are behind, and is
+   said the same way ([the bounds](../reference/observation.md#bounded-and-never-silent)).
 5. **Ending stops only the words.** Releasing, or losing the link, says nothing about what the
    producer did next.
 

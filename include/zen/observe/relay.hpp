@@ -31,8 +31,10 @@
 //
 // BOUNDED, NEVER SILENT. At most `window` numbered things stand unacknowledged per subscription.
 // Past it, an occurrence is dropped and counted and said as a `Gap` before anything later; a shape
-// the subscriber named `latest` keeps only its newest, which says how many it stood for. Nothing
-// the producer does waits for a subscriber. Subscriptions are bounded in all and per subscriber.
+// the subscriber named `latest` keeps only its newest, which says how many it stood for, while the
+// payload bytes the subscription holds stay within its share of `kMaxHeldBytes`, and a newest that
+// does not fit is dropped and said the same way. Nothing the producer does waits for a subscriber.
+// Subscriptions are bounded in all and per subscriber.
 //
 // HOST WIRING, NOT A TAP. The relay holds the `Switchboard` to register listeners, read who holds
 // a role, and speak as itself outside its own deliveries; that reach is its host's, like a
@@ -68,6 +70,17 @@ inline constexpr std::size_t kMaxPerSubscriber = 8;  ///< held at once for one s
 inline constexpr std::size_t kMaxShapes = 8;         ///< shapes one subscription names
 inline constexpr std::int64_t kDefaultWindow = 256;  ///< unacknowledged, when a subscriber says 0
 inline constexpr std::int64_t kMaxWindow = 4096;     ///< the most a subscriber is granted
+
+/// The payload bytes one relay holds in all for its subscribers' `latest` shapes while their
+/// windows are shut. One sender's byte room (`kMaxPendingBytesPerSender`): everything held is said
+/// by this relay, as one sender, once a window opens, so it never holds more than it could have
+/// waiting to say.
+inline constexpr std::uint64_t kMaxHeldBytes = PendingSpeech::kMaxBytes;
+/// Each subscription's own share of `kMaxHeldBytes`. A share is never lent, so a subscription that
+/// never acknowledges spends its own and leaves every other subscription's whole.
+inline constexpr std::uint64_t kMaxHeldBytesPerSubscription = kMaxHeldBytes / kMaxSubscriptions;
+static_assert(kMaxHeldBytesPerSubscription * kMaxSubscriptions == kMaxHeldBytes,
+              "the shares add up to the relay's whole bound");
 
 // ---- the descriptor package a Subscribed carries ------------------------------------------------
 
@@ -498,15 +511,7 @@ public:
             ++s->lost;
             return;
         }
-        for (Observed& held : s->held) {
-            if (held.shape == o.shape) {
-                o.coalesced = held.coalesced + 1;
-                held = std::move(o);
-                ++s->coalesced;
-                return;
-            }
-        }
-        s->held.push_back(std::move(o));
+        hold(*s, std::move(o));
     }
 
 private:
@@ -528,7 +533,9 @@ private:
         std::int64_t coalesced = 0;
         std::int64_t foreign = 0;
         std::int64_t pending_lost = 0; ///< dropped since the last Gap was said
+        std::int64_t pending_over = 0; ///< of those, a `latest` shape's newest that did not fit
         std::vector<Observed> held;    ///< the newest of each `latest` shape, waiting for room
+        std::uint64_t held_bytes = 0;  ///< the payload bytes `held` carries, within its share
     };
 
     static std::string mint() {
@@ -584,6 +591,37 @@ private:
 
     bool open(const Sub& s) const noexcept { return s.said - s.acked < s.window; }
 
+    /// Keep `o` as the newest of its `latest` shape while `s`'s window is shut, within the
+    /// subscription's share of `kMaxHeldBytes`. A newest that does not fit beside what else is held
+    /// is dropped together with the one it would have replaced, which is no longer the newest and
+    /// so is never told as if it were; both are counted and said as one Gap before anything later.
+    void hold(Sub& s, Observed o) {
+        const auto same = std::find_if(s.held.begin(), s.held.end(),
+                                       [&](const Observed& h) { return h.shape == o.shape; });
+        const std::uint64_t replaced = same == s.held.end() ? 0 : same->payload.size();
+        const std::uint64_t beside = s.held_bytes - replaced; // never past the share
+        if (o.payload.size() > kMaxHeldBytesPerSubscription - beside) {
+            std::int64_t dropped = 1;
+            if (same != s.held.end()) {
+                ++dropped;
+                s.held_bytes = beside;
+                s.held.erase(same);
+            }
+            s.pending_lost += dropped;
+            s.pending_over += dropped;
+            s.lost += dropped;
+            return;
+        }
+        s.held_bytes = beside + o.payload.size();
+        if (same != s.held.end()) {
+            o.coalesced = same->coalesced + 1;
+            *same = std::move(o);
+            ++s.coalesced;
+            return;
+        }
+        s.held.push_back(std::move(o));
+    }
+
     /// Say one numbered thing about `s`, as this relay, to its subscriber.
     template <class T>
     void say(Sub& s, T value) {
@@ -601,12 +639,21 @@ private:
             g.lost = s.pending_lost;
             g.reason = std::to_string(s.pending_lost) + " publication(s) were dropped while " +
                        std::to_string(s.window) + " stood unacknowledged";
+            if (s.pending_over > 0) {
+                g.reason += "; " + std::to_string(s.pending_over) +
+                            " of them were a latest shape's newest, dropped because its payload did "
+                            "not fit beside what this subscription held, at most " +
+                            std::to_string(kMaxHeldBytesPerSubscription) +
+                            " bytes while its window is shut (kMaxHeldBytesPerSubscription)";
+            }
             s.pending_lost = 0;
+            s.pending_over = 0;
             say(s, std::move(g));
         }
         while (!s.held.empty() && open(s)) {
             Observed o = std::move(s.held.front());
             s.held.erase(s.held.begin());
+            s.held_bytes -= o.payload.size();
             say(s, std::move(o));
         }
     }

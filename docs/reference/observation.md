@@ -148,6 +148,14 @@ answer that follows it.
   `latest` keeps only its newest publication instead, and that one says how many it stood for
   (`coalesced`). The subscriber decides which of its shapes are state: a count that must be exact
   names none of its occurrences `latest`.
+- **What a shut window holds is bounded in bytes.** A relay holds at most `kMaxHeldBytes` of
+  `latest` payloads in all, and each subscription at most its own share,
+  `kMaxHeldBytesPerSubscription`, which is never lent: a subscriber that never acknowledges spends
+  its own share and nobody else's. A newest occurrence that does not fit beside what its
+  subscription already holds is dropped together with the one it would have replaced, so an older
+  one is never told as the newest, and both are counted in the next `Gap`, whose `reason` says
+  why. An occurrence larger than a share is told while the window stands open and is never held
+  while it is shut.
 - **The producer never waits.** Nothing a subscriber does — reading slowly, never
   acknowledging, vanishing — slows or blocks the producer; it only costs the subscriber words,
   each loss said.
