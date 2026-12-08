@@ -290,8 +290,9 @@ an earlier delivery reaches nothing.
 
 - **A box** imports the door as `zen_host.call`, its two sinks crossing as handles written back
   through `zw_sink_deliver`, and exports `zw_provide`, which the box calls in a store of its own,
-  made for the call and dropped after it, with no weave made in it, the box's default memory, one
-  entry's steps and no delivery's doors.
+  made for the call and dropped after it, with no weave made in it, the box's default memory, no
+  delivery's doors, and one entry's steps and time: its own when native code calls it, and what
+  its caller's entry has left when a boxed weave does.
 - **The isolation pipe** supplies no call door, so a contained weave's call is `NotOffered`; a
   child whose manifest provides a function is refused at the mount, by name; and a call to an
   isolated child's role is `Isolated`.

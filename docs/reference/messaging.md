@@ -559,14 +559,18 @@ in the order they are decided:
 | `Linked` | the holder is a link to another host: a call does not cross a link, and a far function is asked by message |
 | `NotProvided` | the holder provides no function from the argument's shape to the shape asked for |
 | `ArgumentRefused` | the gate refused the argument at the function's input shape; the function never ran |
-| `Failed` | the provider's code threw, trapped, ran out of its steps or wrote no answer, with its words |
+| `Failed` | the provider's code threw, trapped, ran out of its steps or its time, or wrote no answer, with its words |
 | `AnswerRefused` | the gate refused the answer at the output shape |
 
 **"Pure" is imposed in a box and asked of native code.** A boxed provider's
-function runs in a store made for the call and dropped after it, inside one
-entry's steps, with every door refusing: it can reach no weave, its own
-included, and keep nothing
-([the box](capabilities.md#the-box-a-weave-built-as-a-webassembly-module)). A
+function runs in a store made for the call and dropped after it, with every
+door refusing: it can reach no weave, its own included, and keep nothing
+([the box](capabilities.md#the-box-a-weave-built-as-a-webassembly-module)).
+Its run is one entry of the box's bounds
+([bounds](bounds.md#a-boxed-weave-loom_enable_wasm)); called by a boxed weave
+it runs on the steps and the time its caller's entry has left, and what it
+spends is spent of that entry's, so a function that uses them all ends its
+caller's delivery with it. A
 native function shares the host's process: it is static and handed nothing, and
 every host door refuses while a loaded image's function runs, so a table it kept
 from an earlier delivery reaches nothing; but nothing stops native code writing

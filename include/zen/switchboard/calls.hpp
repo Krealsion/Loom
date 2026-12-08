@@ -47,7 +47,7 @@ enum class CallRefusal : std::uint8_t {
     NotProvided,
     /// The gate refused the argument at the function's input shape; the function never ran.
     ArgumentRefused,
-    /// The provider's code threw, trapped, ran out of its steps or wrote no answer.
+    /// The provider's code threw, trapped, ran out of its steps or its time, or wrote no answer.
     Failed,
     /// The gate refused the answer at the function's output shape: the caller is handed nothing
     /// its shape does not admit.

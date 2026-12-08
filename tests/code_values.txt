@@ -37,6 +37,10 @@ kBoxDefaultMemoryBytes          src/kernel/wasm_box.hpp                   kBoxDe
 kBoxLogBytes                    src/kernel/wasm_box.hpp                   kBoxLogBytes
 kBoxMaxNameBytes                src/kernel/wasm_box.hpp                   kBoxMaxNameBytes
 kBoxModulesKept                 src/kernel/wasm_box.hpp                   kBoxModulesKept
+kBoxEntryMilliseconds           src/kernel/wasm_box.hpp                   kBoxEntryMilliseconds
+kBoxMaxReloads                  src/kernel/wasm_box.hpp                   kBoxMaxReloads
+kBoxMaxModuleBytes              src/kernel/wasm_box.hpp                   kBoxMaxModuleBytes
+kBoxImportsNamed                src/kernel/wasm_box.hpp                   kBoxImportsNamed
 
 # ---- the weave build contract
 LOOM_WEAVE_MINGW_GCC_LEAST      cmake/loom-weave.cmake                    LOOM_WEAVE_MINGW_GCC_LEAST

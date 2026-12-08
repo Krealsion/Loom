@@ -181,9 +181,12 @@ the module's own memory before a byte is read, and traps the instance on one tha
 Outside a delivery every door refuses. The WASI calls wasi-libc makes are answered without
 reaching the world: an empty environment and argument list, no clock (`ENOSYS`), no descriptor
 and no preopened directory (`EBADF`), standard output and error kept to `kBoxLogBytes` an
-entry and said as one line on the host's standard error, and `proc_exit` a trap. **Every other
-import is refused at `open`, named, before anything of the module is instantiated**; no WASI
-implementation is linked.
+entry and said as one line on the host's standard error with every byte outside printable ASCII
+spelled out, and `proc_exit` a trap. **Every other import is refused at `open`, named, before
+anything of the module is compiled**: the imports are read from the file's own bytes, an import
+that is no function is refused whatever its name, and what the compiler then read is judged
+again before anything is instantiated. A file past `kBoxMaxModuleBytes` is refused before that,
+while it is read. No WASI implementation is linked.
 
 **The version, before the weave is made.** Opening a module makes one throwaway instance —
 its static initialisation runs, as a library's does when it is opened — to read the ABI
@@ -201,11 +204,15 @@ the incumbent's baseline grant, which the reload keeps, so a box that cannot car
 with the incumbent untouched.
 
 **Bounds and supervision.** Each entry into a module may take `kBoxStepsPerEntry` steps
-(Wasmtime's fuel); reaching it traps the instance. A trap during a delivery ends that delivery
-as `HandlerFailed`; the box then makes a fresh instance and revives it from the state it held
-after the last entry that completed, while the weave's own `LifecyclePolicy::max_reloads`
-lasts, and quarantines it after: every slot then fails, and `snapshot` still says the last good
-state, so a reload can carry the weave out. A trapped instance's memory is never read again.
+(Wasmtime's fuel), may last `kBoxEntryMilliseconds` on the host's clock, read at every import it
+calls, and may write to the host's sinks no more than the box's memory bound; reaching any of
+them traps the instance. A function a boxed weave's entry calls runs on that entry's steps and
+time, never on its own. A trap during a delivery ends that delivery as `HandlerFailed`; the box
+then makes a fresh instance and revives it from the state it held after the last entry that
+completed, while the weave's own `LifecyclePolicy::max_reloads` lasts, and never more than
+`kBoxMaxReloads` times, and quarantines it after: every slot then fails, and `snapshot` still
+says the last good state, so a reload can carry the weave out. A trapped instance's memory is
+never read again.
 Wasmtime runs with explicit checks rather than signal handlers, so the backend installs no
 handler in the host's process.
 
@@ -222,8 +229,8 @@ The bounds above are named, not copied: `src/kernel/wasm_box.hpp` owns each valu
 **What a box says it is.** `Kernel::containment(name)` says one loaded artifact's containment
 in one line: a library's is `containment_note()`, and a module's is its box's, read from what
 the box imposes on that instance now — the runtime, its memory and whose bound it is, its
-steps, the reach it is refused, the reloads its traps have spent or its quarantine, and the
-tier's honest scope
+steps and its time, the reach it is refused, the reloads its traps have spent or its
+quarantine, and the tier's honest scope
 ([capabilities](capabilities.md#the-box-a-weave-built-as-a-webassembly-module)).
 
 **The demo.** `zen-box-reload` (`tests/box_reload/`, the `box_reload` entry) reloads one live

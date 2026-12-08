@@ -568,7 +568,8 @@ DOES NOT MEAN
   host's process, and nothing stops it writing its own memory; in a box it is
   imposed;
 - that a function's time is bounded in native code: a native function that loops
-  holds the thread, as a native handler does. A boxed one has its entry's steps;
+  holds the thread, as a native handler does. A boxed one has its entry's steps
+  and time, and its caller's entry's when a boxed weave calls it;
 - that a call reads the provider's state: a caller that needs it reads the
   provider's claim and passes it in;
 - that anything is held between two calls, or that a call is recorded by history.

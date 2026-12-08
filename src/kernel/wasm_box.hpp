@@ -24,21 +24,39 @@ namespace loom::detail {
 /// again compiles nothing.
 class BoxModule;
 
-/// The steps a module may take in one entry from the host (Wasmtime's fuel). Reaching it traps
-/// the instance, so no handler can hold the host's one thread for longer.
+/// The steps a module may take in one entry from the host (Wasmtime's fuel): one run of the
+/// module the host starts. Reaching it traps the instance. Steps count the module's own
+/// instructions, never the host's work at a door, so they bound an entry's time only between
+/// doors: `kBoxEntryMilliseconds` bounds it at them.
 inline constexpr std::uint64_t kBoxStepsPerEntry = 200'000'000;
-/// The linear memory a box may grow to when its grant names no memory (`ResourceLimits`).
+/// How long one entry may last on the host's steady clock before the next import the module
+/// calls traps the instance. The clock is read at every import, since an import is the host's
+/// work and costs the module one step however long it takes. A module that calls no import is
+/// ended by its steps alone.
+inline constexpr std::int64_t kBoxEntryMilliseconds = 2000;
+/// The linear memory a box may grow to when its grant names no memory (`ResourceLimits`). A
+/// box's memory bound is also what the host holds of one entry's writes to its sinks, and of one
+/// reading for it.
 inline constexpr std::int64_t kBoxDefaultMemoryBytes = std::int64_t{64} << 20;
 /// What a module may write to its standard output and error in one entry; the rest is counted.
+/// Also the most the box repeats of one name or message a module or the runtime gives it.
 inline constexpr std::size_t kBoxLogBytes = 4096;
 /// The longest role or shape name a module may hand a door, terminator excluded.
 inline constexpr std::size_t kBoxMaxNameBytes = 4096;
 /// Compiled modules kept after their last image closed, most recently opened first.
 inline constexpr std::size_t kBoxModulesKept = 8;
+/// The reloads a box gives an instance after traps, whatever larger budget its weave's own
+/// lifecycle policy names.
+inline constexpr std::int64_t kBoxMaxReloads = 16;
+/// The largest module file a box opens. A larger one is refused before it is read whole.
+inline constexpr std::size_t kBoxMaxModuleBytes = std::size_t{64} << 20;
+/// The imports a refusal names; a module importing more that a box never grants is told how many.
+inline constexpr std::size_t kBoxImportsNamed = 8;
 
-/// Open the module at `path`: compile it (or find it compiled), refuse every import outside the
-/// box's set by name, then make one throwaway instance to read the ABI version it was built
-/// against. Null with `error` set on any refusal; no instance of the weave exists either way.
+/// Open the module at `path`: refuse a file past `kBoxMaxModuleBytes` and every import outside
+/// the box's set, by name, before anything is compiled; compile it (or find it compiled); then
+/// make one throwaway instance to read the ABI version it was built against. Null with `error`
+/// set on any refusal; no instance of the weave exists either way.
 std::shared_ptr<BoxModule> box_open(const std::string& path, std::string& error);
 
 /// The descriptor every boxed instance is driven through. Its `create` slot refuses: a boxed
@@ -60,10 +78,12 @@ void* box_create_with(const std::shared_ptr<BoxModule>& module, ZenByteSink refu
 ZenStatus box_describe_creation(const std::shared_ptr<BoxModule>& module, ZenByteSink sink);
 
 /// One of the functions the module's weave provides, run in a store of its own, made for this
-/// call and dropped after it: no weave is made in it, it is held to the box's default memory and
-/// one entry's steps, and every door refuses there, so the function can reach no weave, its own
-/// included, and nothing outlives the call. The answer goes to `answer`, a failure's words, a
-/// trap's included, to `words`.
+/// call and dropped after it: no weave is made in it, it is held to the box's default memory, and
+/// every door refuses there, so the function can reach no weave, its own included, and nothing
+/// outlives the call. Its whole run, its module's start included, is one entry; called from a
+/// boxed weave's entry it has the steps and the time that entry has left, and what it spends is
+/// spent of that entry's. The answer goes to `answer`, a failure's words, a trap's included, to
+/// `words`.
 ZenStatus box_provide(const std::shared_ptr<BoxModule>& module, const std::uint8_t* argument,
                       std::size_t len, ZenByteSink answer, ZenByteSink words);
 
@@ -73,8 +93,8 @@ ZenStatus box_provide(const std::shared_ptr<BoxModule>& module, const std::uint8
 bool box_mount(void* instance, const Grant& grant, std::string& why);
 
 /// What `Kernel::containment` says of a boxed instance, from what the box imposes on it now: the
-/// memory and the steps it is held to, the reach it is refused, its reloads after a trap or its
-/// quarantine, and the tier's honest scope.
+/// memory, the steps and the time it is held to, the reach it is refused, its reloads after a
+/// trap or its quarantine, and the tier's honest scope.
 /// docs/reference/capabilities.md#the-box-a-weave-built-as-a-webassembly-module
 std::string box_containment(const void* instance);
 
