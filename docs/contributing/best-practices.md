@@ -296,8 +296,8 @@ The guide [designing a program](../guides/designing-a-program.md); law
 ### Identifying a provided function
 
 Split a piece until it is too small to be useful alone, and judge each part by what it is for,
-never by a count. No list decides it: these are the signs that usually do, and a part may be a
-weave for a reason they do not name.
+never by a count. These signs usually decide it, and a part can still be a weave for a reason of
+its own that they leave out.
 
 - **A part that keeps state of its own, answers others, or is replaced while the program runs is
   a weave of its own.** It needs a role to be found by, a grant to speak with and a story for its
@@ -305,21 +305,22 @@ weave for a reason they do not name.
 - **A part that keeps nothing and answers with what it is handed is a provided function**:
   `Provides<In>` on the weave that offers it, and a call from the weave that needs the answer in
   its own turn. It costs the caller one call rule, and the provider's state stays its own.
-- **A part that only passes one weave's messages to another is folded into one of them.** Its
-  door is the other's door, so every driver of the other reaches it as well without it.
+- **A part that only passes one weave's messages to another is folded into one of them.** The
+  weave it passes them to already has a door for those messages, and anything that drives that
+  weave can use that door itself.
 
 Zengine's snake game is a program divided this way
-([its parts](https://github.com/Krealsion/Zengine/blob/main/examples/snake/README.md)):
+([its parts](https://github.com/Krealsion/Zengine/blob/f31901f351d764edaae0403309c70c73f2e039a4/examples/snake/README.md)):
 
 - The **world** is a weave: it holds the whole game, its rules, its keys and its beat, and every
   driver steers it through its own doors, `SnakeTurn` and `SnakeTick`.
-- The **board** is a provided function. It is handed the board's data and answers what the board
-  draws, keeping nothing
-  ([its source](https://github.com/Krealsion/Zengine/blob/main/examples/snake/board.cpp)), and
-  the world calls it inside its own turn whenever that data changed. A weave that drew the board
-  by messages would answer a turn later, and the world's picture would trail its game.
+- The **board** is a provided function, offered by a weave that keeps nothing else
+  ([its source](https://github.com/Krealsion/Zengine/blob/f31901f351d764edaae0403309c70c73f2e039a4/examples/snake/board.cpp)).
+  It is handed the board's data and answers what the board draws, and the world calls it inside
+  its own turn whenever that data changed. A weave that drew the board by messages would answer a
+  turn later, and the world's picture would trail its game.
 - The **pilot**, which plays the game, is a weave of its own, because it is replaced while the
   game runs: it is flown in the player's place and landed again, and once it lands the world's
   keys steer again.
-- The **keys and the beat** are not weaves. A weave for each would only pass keys and ticks to the
-  world's doors, which a pilot, a replay and a stepper already reach, so the world keeps its own.
+- The **keys and the beat** stay in the world. A weave for each would only pass keys and ticks to
+  the world's doors, which a pilot, a replay and a stepper already reach.
