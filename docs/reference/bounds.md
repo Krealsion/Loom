@@ -587,8 +587,8 @@ What the kernel's WebAssembly backend holds a module to
 the reloads one boxed instance is held to
 ([the box](capabilities.md#the-box-a-weave-built-as-a-webassembly-module)).
 
-An **entry** is one run of the module that the host starts, and the unit the first three rows
-count in. A delivery is two entries: the handling, and the state the weave says after it. A
+An **entry** is one run of the module that the host starts, and what the first three rows are
+each counted over. A delivery is two entries: the handling, and the state the weave says after it. A
 reload after a trap is three more: the module's start, the weave's making and its revival. A
 function a boxed weave provides is one entry for its whole run, its module's start included; when
 a boxed weave's entry calls it, it has no entry of its own and runs on what that entry has left,
@@ -598,7 +598,7 @@ so an entry and every function it calls cost the host one entry together.
 |---|---|---|---|
 | `kBoxStepsPerEntry` | <!-- value kBoxStepsPerEntry grouped -->200,000,000<!-- /value --> steps | the module's own instructions in one entry (Wasmtime's fuel), refilled at each. An import is the host's work and costs the module one step however long it takes | the instance traps: a delivery ends `HandlerFailed`, and the box revives a fresh instance from its last good state or quarantines it |
 | `kBoxEntryMilliseconds` | <!-- value kBoxEntryMilliseconds -->2000<!-- /value --> ms | one entry on the host's steady clock, read at every import the module calls and nowhere between them | the instance traps at the next import it calls, as for its steps. A module that calls no import is ended by its steps alone |
-| the box's memory bound: `kBoxDefaultMemoryBytes`, the grant's, or wasm32's own when lifted | as the next row | what the host holds of one entry's writes to its sinks, all together (a state, a description, a making's words, a function's answer and words), and of one reading or one call's answer kept for the module. A module holds each of these inside its memory, so a weave that writes each value once never reaches it | a write past it traps the instance before a byte is copied; a reading past it is not kept, and traps the entry that asked for it |
+| the box's memory bound: `kBoxDefaultMemoryBytes`, the grant's, or wasm32's own when lifted | as the next row | what the host holds of one entry's writes to its sinks, all together (a state, a description, a making's words, a function's answer and words), and of one reading or one call's answer kept for the module. A module holds each of these inside its own memory before it writes it, so a weave that writes each value once stays under the bound | a write past it traps the instance before a byte is copied; a reading past it is not kept, and traps the entry that asked for it |
 | `kBoxDefaultMemoryBytes` | <!-- value kBoxDefaultMemoryBytes MiB -->64<!-- /value --> MiB | the module's linear memory when its grant names none; `ResourceLimits::memory_bytes` names another, and `unlimited_memory` lifts it to wasm32's own 4 GiB. A provided function's store has this much, whatever its weave's grant | the module's allocation fails inside it (`bad_alloc` in C++), and the module goes on |
 | `kBoxLogBytes` | <!-- value kBoxLogBytes -->4096<!-- /value --> bytes | what the module writes to its standard output and error in one entry, said as one line on the host's standard error; and the most the box repeats of the runtime's words for one error or trap, or of one name in a refused import. Each is the module's to choose, so every byte outside printable ASCII is spelled out (`\n`, `\xNN`) and a backslash doubled | the rest is counted, and the line says how many bytes were dropped |
 | `kBoxMaxNameBytes` | <!-- value kBoxMaxNameBytes -->4096<!-- /value --> bytes | one role or shape name the module hands a door, its terminator excluded | the instance traps, as for a span outside its memory |

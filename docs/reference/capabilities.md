@@ -373,7 +373,7 @@ as its runtime:
   wrong". A box inside a process boundary too, and seccomp, are named and unbuilt.
 - **Abuse-tier for time.** Its steps end every entry, and the host's clock ends one at the next
   import it calls once `kBoxEntryMilliseconds` have passed; between entries the module does not
-  run at all. Within both it may spend them on every delivery it is given. Steps count
+  run at all. Each delivery it is given may spend both in full. Steps count
   instructions and not time, and the clock is read only at an import, so a module that calls none
   holds the host's thread until its steps end, which measured seconds
   ([what a box does not bound](bounds.md#a-boxed-weave-loom_enable_wasm)): a boxed weave can slow
