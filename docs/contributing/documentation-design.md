@@ -136,7 +136,7 @@ A whole sentence has a subject and a verb, so the reader is told who does what. 
 the ones a programmer from outside the project already uses.
 
 A short code comment that only names the thing beside it may be a phrase: the unit of a field,
-an argument, a closing brace, a numbered step of a test. `///< records held right now, in all
+an argument, a closing brace, a numbered step of a test. `///< records held right now, all
 windows` is one. A code comment that explains, warns or closes a way is written in whole
 sentences.
 
@@ -204,10 +204,10 @@ A code comment adds what no name can: why the code is this way, what it has to s
 cannot be seen from its line. A code comment that only makes up for a poor name is a sign to
 change the name.
 
-Example, above `parse_u64` in the lexer every text frontend shares: "It refuses a sign: `std::stoull`
-accepts a leading `-` and returns the wrapped value, so `-1` would be 18446744073709551615, `#-1`
-a weave that cannot exist and `await -1` eighteen quintillion turns." A tidy reader would
-otherwise hand the text straight to `std::stoull`.
+Example, above `parse_u64` in the lexer every text frontend shares: "It refuses a sign:
+`std::stoull` accepts a leading `-` and returns the wrapped value, so `-1` would be
+18446744073709551615, `#-1` a weave that cannot exist and `await -1` eighteen quintillion turns." A
+tidy reader would otherwise hand the text straight to `std::stoull`.
 
 ## Why it matters
 
