@@ -295,9 +295,11 @@ The guide [designing a program](../guides/designing-a-program.md); law
 
 ### Identifying a provided function
 
-Split a piece until it is too small to be useful alone, and judge each part by what it is for,
-never by a count. These signs usually decide it, and a part can still be a weave for a reason of
-its own that they leave out.
+A part is split out of a program because it is useful on its own: a part that others can build
+on becomes more useful than it was inside the whole. Judge each part by what it is for, never by
+a count, and keep a piece that is of no use alone inside the part it serves. These signs usually
+decide what a part is, and a part can still be a weave for a reason of its own that they leave
+out.
 
 - **A part that keeps state of its own, answers others, or is replaced while the program runs is
   a weave of its own.** It needs a role to be found by, a grant to speak with and a story for its

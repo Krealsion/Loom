@@ -14,7 +14,7 @@ rule, and [best practices](../contributing/best-practices.md#designing-a-program
 rules applied to a real program. In order, it covers:
 
 - the host, which starts the weaves and keeps only the roots;
-- splitting a program until a piece is too small to be useful alone;
+- splitting out each part that is useful on its own;
 - the five kinds of unit a program's source is made of;
 - one owner for each fact;
 - who acts, and where authority comes from;
@@ -41,13 +41,19 @@ The host and its weaves hold different surfaces. Holding a `Mail` is being a wea
 `loom-host`, is a host of this kind: it starts the weaves its plan names and decides what each may
 do ([running Loom](running-loom.md)).
 
-## Split until a piece is too small to be useful alone
+## Split out what is useful on its own
 
-Divide the program into weaves, and divide each again, until a piece is too small to be useful
-alone. A piece that small is not a weave of its own. When it keeps nothing and answers with what it
-is handed, it is a function: a provided function a weave offers (`Provides<In>`), which another
-weave calls inside its own turn (`mail.call<Out>(role, In{...})`), handed its argument and nothing
-else ([a call](writing-a-weave.md#call-a-function-another-weave-provides),
+A part is split out of the program because it is useful on its own: another weave could use it, a
+person could replace it, or a suite could test it alone. A part that others can build on becomes
+more useful than it was inside the whole.
+
+How far to split is a judgment, and a program need not be split as far as it could be. A piece
+that is of no use alone stays inside the part it serves.
+
+A part split out that keeps nothing and answers with what it is handed is a function, not a weave:
+a provided function a weave offers (`Provides<In>`), which another weave calls inside its own turn
+(`mail.call<Out>(role, In{...})`), handed its argument and nothing else
+([a call](writing-a-weave.md#call-a-function-another-weave-provides),
 [MSG-14](../laws/messaging-laws.md#msg-14--a-call-is-a-function-of-its-argument-alone)).
 
 Whether a piece is a weave of its own is judged by what it is for, case by case, and no fixed test
@@ -153,11 +159,12 @@ architecture is the one worth solving there ([taking an issue](../contributing/t
 
 ## Closing summary
 
-A program on Loom is weaves a host starts, each part split until it is too small to be useful
-alone. Having read this page, you should be able to:
+A program on Loom is weaves a host starts, each part split out because it is useful on its own.
+Having read this page, you should be able to:
 
 - Keep the host to the roots: which weaves run, their grants and the one wait.
-- Split a program into weaves, and tell when a piece is a provided function instead.
+- Split out of a program each part that is useful on its own, and tell when a part is a provided
+  function instead of a weave.
 - Say which of the five kinds each part of its source is, and what a library holds.
 - Give each fact one owner, save what was authored and derive the rest.
 - Address by role what outlives its holder, and take authority only from a grant the host gives.
