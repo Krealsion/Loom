@@ -1,229 +1,307 @@
 # The documentation's design
 
-The design every page and every comment in Loom and in
-[Zengine](https://github.com/Krealsion/Zengine) is written to, and what a change to the text is
-judged against. It is the guide for all new writing. Text written before it is brought to its
-shape a folder at a time, and a folder brought to it is held to it by the checks.
+## Summary
 
-## What it is for
+This page gives you advice and lessons on writing documentation and code comments that meet
+Loom's standard. It covers pages, code comments, and the words a program shows the person using
+it: a refusal, a notice, the text of `--help`.
 
-Each answer lives in one place, where its reader would look first, in words a person understands
-on the first reading. The two repositories share one shape. Loom's laws and decisions already
-stand among its public pages, and its comments point at those pages. Zengine's pages for people
-stand beside a layer written for agents (`AGENTS.md` files and its
-[agents folder](https://github.com/Krealsion/Zengine/tree/main/agents)), which this design folds
-into its public pages.
+Everything here serves one aim: a page empowers its reader to act on its subject. The lessons
+that follow from that aim, in brief:
 
-Smaller is encouraged, and never forced. Text that says each fact once, in words a reader takes in
-more easily, is a win even where its bytes hold or grow. A change that can make a page both
-clearer and smaller does.
+- A page starts with a summary and ends with one.
+- Each line stands on the lines before it.
+- Each sentence changes what its reader would do or understand.
+- An example appears where the idea is hard to see without one.
+- A fact is written where its reader would look first, and linked from everywhere else.
+- Text describes what can be done, in plain words and whole sentences.
+- The code speaks first, and a code comment says what it cannot.
 
-## Principles
+After the lessons comes a reference: where each kind of text lives, and what the checks hold.
+The page ends, after its closing summary, with advice for people whose agents write for them.
 
-1. The code is the truth, and it documents itself first: the names of its functions, types and
-   variables say what it does. Comments are the next layer, and pages the one after: each says
-   what the layer before it cannot.
-2. Plain language: clarity first, cleverness second, sounding smart never. Every comment and every
-   page is written in complete sentences, with at least a noun and a verb. "Not persisted either"
-   fails, because the reader must guess what is not persisted; "The undo history is not persisted
-   either: it lasts one session" passes.
-3. A reader understands a comment from its line and the code around it. When they cannot, the
-   comment says more. Clear words cost a few bytes and save misunderstandings.
-4. A comment earns its place by saying why, what the code must not become, or what cannot be seen
-   from where it sits. A comment that restates the code goes.
-5. High signal, low noise. Simplicity is the ultimate sophistication: a well-chosen sentence
-   carries more than its words, and wise text tells the reader what a fact means for what they are
-   about to do.
-6. One answer has one owner, placed where its reader would look first. Every other place links to
-   it.
-7. Contributors are one reader, human or agent. What an agent needs to work here is in the
-   contributor's guide, where a person would want it too. What only one harness needs stays out of
-   the repositories, and what any harness needs is [the recommended setup](recommended-setup.md).
-8. A page earns its place by giving tangible value: as a leaf the reader needs, or as a frame that
-   orders what they learn next. Nothing joins the pages that gives neither.
-9. Learning is meant to be a pleasure, because interest is what makes a person learn and keep
-   learning. Each answer opens onto the question a reader will want next, so their interest leads
-   them on to the power they came for. The pages teach without getting in the way: never required,
-   there when wanted and silent when not.
-10. The required path is short: the contributor's guide and the code being changed. Everything
-    else is reference, read when a question needs it.
-11. Text says what holds, in positive words. A guideline is said as what to do, a default as what
-    it is, an allowance as what may be done, and a fact as what holds. A negative is kept for a hard
-    line, where the refusal is the point: a security fence, a law that forbids. A sentence that
-    names what is denied leaves its reader to infer what is wanted, and a denial written as style
-    can harden, by accident, into a rule.
+### Glossary
 
-## Where two principles meet
+These words carry a particular meaning on this page. Each is explained further where it is used.
 
-- **3 and 6.** A rule about one declaration is owned by the comment on that declaration, and no
-  page repeats it. A rule that spans several files is owned by a numbered law on a public page,
-  and a comment names it in a sentence that says the rule.
-- **2 and 5.** A label that only names a unit, an argument, a closing brace or a numbered step of
-  a test case may stay a noun phrase: `///< records held right now, in all windows`. A comment
-  that explains, warns or forbids is written in sentences.
-- **3 and the bytes.** Clear comments are often longer. A comment is judged by what its reader
-  understands, and its growth is counted openly, by kind, never hidden in a total.
-- **6 and a page's own reader.** What a page's reader needs stays on that page. A maker reads a
-  weave's manual inside Zengine's Workshop and cannot open a header, so the manual keeps the facts
-  a maker needs, as labels where labels will do, and links the contributor's detail.
-- **6 and two readers.** A maker and a contributor look for one fact in different places. A
-  second copy stands only where a check holds it equal to its owner; better still, the page draws
-  the fact from its owner.
-- **7 and 10.** Joining the agent's material to the contributor's guide makes the guide long. Only
-  what serves any task is required reading, and the rest is reference.
-- **4 and 11.** A comment that says what the code must not become is a hard line: the refusal is
-  its point, and it is said as a refusal.
+- **Reader**: the person the text is for. They know how to program and they have this
+  repository. What else they know depends on the page.
+- **Page**: a file of documentation, such as a guide, a reference or a folder's front page.
 
-## The shape
+## The aim
 
-- **Law.** A rule that spans files is a numbered law on a public page in its folder, and a comment
-  names it inside a sentence: "...and the drain has no turn or time cap (MSG-09)". A rule spans
-  files when other files rely on it, not only when its proof does: a rule about one class that
-  guides and tests cite by number stays a law, unless every citation changes in the same change. A
-  rule about one declaration that nothing else relies on lives in that declaration's comment. A
-  list of the files that prove a law, which a check reads and a person does not, is a manifest
-  under `tests/`, not a page. A comment that is only a law id and a path goes.
-- **A folder's front page.** One page, its `README.md`: what the folder is, what its parts are, and
-  a last section, "Working on it", on its laws, its suites and the host's side of it. A folder has
-  no `AGENTS.md` of its own.
-- **The start file.** Each repository's root `AGENTS.md` is a short start file that an agent's
-  harness loads unasked. It holds no rule of its own: it sends its reader to `CONTRIBUTING.md`,
-  then to the front page of the folder the task touches, and asks it to read both again after its
-  session is summarized or compressed.
-- **The contributor's guide.** `CONTRIBUTING.md` holds what any task needs first, about 8 KB, and
-  reference after it.
-- **The shared half.** What the two repositories' guides share is owned by
-  [Loom's guide](../../CONTRIBUTING.md), and Zengine's links it by address.
-- **The recommended setup** is [a page among Loom's contributor pages](recommended-setup.md). It
-  names kinds of machine (cores, memory, disk), never one person's, and says how a harness
-  reaches the start file.
-- **Frozen history** stays in the tree, in an area of its own whose `README.md` says why it exists:
-  it is in no total, and on no required path.
-- **No dates and no authors.** A page or a comment says what holds, not when it was decided or by
-  whom; Git's history keeps when it changed. A record of a time, such as an audit under
-  `docs/evidence/`, keeps the dates and names it was written with, and frozen history stays as it
-  was written.
-- **What the design binds.** Every page and comment; what the program says (a notice, a refusal, a
-  label, a `--help`); test names. Commits, issues and pull requests are bound lightly, to plain
-  language: they hold the story of a change, and no page or comment tells it.
+A page empowers its reader to act on its subject. A guide leaves its reader able to build what
+it describes. A reference leaves them able to use a call correctly. A code comment leaves them
+able to change a line safely.
 
-## The checks
+Every lesson below is a way of serving that aim. Where two lessons seem to pull apart, follow
+the one that leaves the reader more capable.
 
-The checks fall into two kinds.
+## The shape of a page
 
-- **Checks that catch a mistake hold**: a link that resolves, a name that names something, a
-  copied value equal to its owner, a change proven comment-only, a manual's sections held to the
-  messages its weave accepts, a private word or id.
-- **Checks that only cap size are paused**, so the text can be reshaped freely: the page budgets,
-  the start file's bound, the limit on a comment block's lines, and a manual's section bounds. A
-  cap comes back, if at all, once the rewritten text has shown what each kind of page needs.
+A reader meets a page's shape before any of its sentences. These lessons give a page a shape
+that tells its reader where they are and what each part is for.
 
-The census counts a class's or a file's lines of code only, so a comment never pushes one past its
-bound. A check of the old shape holds a folder not yet brought to this one, and holds a folder
-brought to it to this shape. New checks are wanted for a bare pointer, shouted words, a page no
-page links to, and a path that should be a link. Plain words, a comment that stands alone and a
-complete sentence stay with review.
+### Start with a summary, and end with one
 
-## Measures
+The opening summary gives the reader a frame: what the page is for, what it holds, and the few
+words it leans on, each in plain words. A reader then knows whether this is the page they
+need, and has somewhere to put each fact as it arrives.
 
-A change to the text is measured by kind, never by one total: the bytes of each kind of page, of
-the agent's material and of comments; the places a fact is said; the bytes a reader must read
-before a task can start. A change whose text grows says what its reader gets for it.
+The closing summary says what the reader should now be able to do. It is a check as much as a
+recap. A reader who is told they can now do a thing, and feels they cannot, has found either a
+part worth reading again or a page that has failed. Both are worth finding.
 
-## The comment rule, taught
+[The page format](page-format.md) shows this shape with nothing in it but a description of each
+part, ready to copy.
 
-One real passage, before and after its rewrite: `TimerWeave::fire_due`, in Zengine's
-[timer weave's header](https://github.com/Krealsion/Zengine/blob/main/timer/timer_weave.hpp). A
-real passage shows each comment guarding something a change could break, where a made-up one
-would have to fake it.
+### Each line stands on the lines before it
 
-```cpp
-    /// Fires every counting timer due by the time the wait last sent, in table order.
-    void fire_due(loom::Mail& mail) {
-        ...
-        // An indexed loop, on purpose: firing adds to the bus's queue but never to `entries_`, and
-        // no ask can arrive in the middle of this loop, because dispatch runs on one thread.
-        for (std::size_t i = 0; i < entries_.size(); ++i) {
-            ...
-            if (e.repeat) {
-                // A timer that is late by less than its delay keeps its rhythm: its next beat is
-                // one delay after the beat it was due. One later than that starts again a delay
-                // from now. Either way it never fires twice to catch up, so a host that stalled
-                // gets one beat when it resumes, not a flood of stale ones.
-                *e.next_due = add_clamped(*e.next_due, e.delay_ms);
-                if (*e.next_due <= now) {
-                    e.next_due = add_clamped(now, e.delay_ms);
-                }
-```
+A sentence uses only what the page has already said: no word the reader has yet to meet, no
+pointer to another part of the page that they have to go and find, no "as explained below". A
+line that needs something the page has not yet given is an issue to file and resolve.
 
-- **The summary** says what the name cannot: whose time "due" is measured against, and the order.
-  It was "Fire every anchored timer due by the time last handed": the same facts in two words of
-  the file's own. "Fires the due timers" would restate the name.
-- **The warning** says what the code must not become. A tidy reader turns an index loop into a
-  range-for; the comment says why the loop is safe as it stands and what a change must prove
-  first. On a page it would be where the person changing the loop never looks.
-- **The rule for a late timer** is the comment most worth having: the two branches look like a
-  bug, and only the comment says they are a rule. It was right and hard to read ("Hold the lattice
-  when merely late; never burst to catch up"). A rewrite that is easy to read can still be wrong:
-  one that dropped "merely" would drop the second branch with it, and a reader cannot catch that,
-  because a reader can say what a comment tells them, not whether the code agrees.
+A link to a later part is welcome where it offers more to a curious reader. It is a fault only
+where the reader has to follow it to understand the sentence in front of them.
 
-So: a comment says why, what must not be, or what cannot be seen from its line; it is a complete
-sentence in plain words; a clearer one is often longer; and **a comment rewritten is a claim about
-the code, checked against the code, branch by branch, before its words are polished.** A reader's
-understanding shows the words are clear, never that they are true.
+### One idea a paragraph
 
-A comment that exists only because a name is poor is a sign the name should change. Where the
-rename is beyond the change at hand, the comment is made clear and the name is left for a change of
-its own.
+A paragraph makes one point, and the next paragraph makes the next. A reader with a question
+then knows which paragraph it belongs to, and so does the person who answers it.
 
-## Readers, where they start, and what they ask
+## What goes on the page
 
-| Reader | Starts at | Asks |
+A page has room for what its reader will use. These lessons decide what earns that room.
+
+### Each sentence changes what its reader would do or understand
+
+A reader arrives with knowledge already present. Assume they know nothing about the topic the
+page presents. Assume also the general knowledge, the expected actions and the wants of a
+person who uses this part of the software. That baseline is unavoidable, so a page plans around
+it: someone reading how to start the supplied host stands somewhere different from someone
+reading about a [prepared replacement](../reference/prepared-replacement.md).
+
+A sentence earns its place by moving its reader on from that baseline: they now do something
+differently from what was expected, or understand something they did not. A sentence that moves
+nothing is rewritten until it does, or removed. A whole page is held to the same test.
+
+Example, from the code comment above the Switchboard's `pump_pending()`. "Pumps the pending
+messages" repeats the name and moves nothing. "Dispatch the work waiting at entry, then return
+how many deliveries were made" tells the reader which work counts as pending, the work already
+waiting when the call began, and what the number it returns counts.
+
+### Small in what the reader must hold
+
+A person holds ideas, and an idea needs something familiar to attach to. A long sentence in
+plain words that attaches to what the reader knows is lighter than a short one in words only
+its writers know. So a page is kept small in ideas, and takes the words those ideas need.
+
+Example, from the sandbox's header, above the function a child runs before it starts its
+program. Before: "Child-side, async-signal-safe: THE EXEC-BOUNDARY DESCRIPTOR POLICY." After:
+"Child-side, async-signal-safe, run immediately before `execve`: close every descriptor except
+those in `keep` (strictly ascending, non-negative; a malformed list is refused, never half
+applied), so the child owns only what was decided for it."
+
+### Give an example where the idea is hard to see without one
+
+An example carries what a description cannot: what a good sentence looks like, or where the
+line falls between two cases. It earns its place when a reader who understood the words would
+still be unsure what to do.
+
+A plain idea is left to stand on its own. An example of something the reader already sees adds
+lines and tells them they were not trusted to see it. Where a page can show a lesson by its own
+layout, the layout is the example.
+
+An example also earns its place where a judgment is being taught. A reader can follow a rule
+about good names and still not know a good name when they see one. Several examples, the good
+beside the poor, turn that judgment into something they can copy.
+
+An example is taken from real code or a real page wherever one exists. Where the lesson is
+about a change, it is a pair: the text before, and the text after.
+
+### Write a thing where its reader would look first, and link to it from everywhere else
+
+Each fact is written in one place: where a reader would expect to find it. Any other place a
+reader might look carries a link to it. The fact is then changed in one place, and every reader
+arrives at the same words.
+
+## The words
+
+The same fact can be worded so that it helps its reader or so that it slows them. These lessons
+are about the wording of a sentence.
+
+### Plain words, in whole sentences
+
+A whole sentence has a subject and a verb, so the reader is told who does what. Plain words are
+the ones a programmer from outside the project already uses.
+
+A short code comment that only names the thing beside it may be a phrase: the unit of a field,
+an argument, a closing brace, a numbered step of a test. `///< records held right now, all
+windows` is one. A code comment that explains, warns or closes a way is written in whole
+sentences.
+
+### Call a thing by its proper name, and explain it where it is first met
+
+A thing has one name, and the name is used every time. The first use explains it, or links the
+[terminology](../terminology.md).
+
+A page that leans on a word of its own lists it in a glossary inside the opening summary. A
+glossary is local to its page, each entry is one plain line, and the fuller meaning comes where
+the page uses the word. A word earns an entry once the page uses it about three times. A word
+used less is explained where it stands.
+
+### Describe what can be done
+
+Text tells the reader what they can do, what happens by default, and what is true. That leaves
+every way open to them except the ones closed on purpose.
+
+Where a way is closed on purpose, the text says so plainly and gives the reason: a security
+fence, a law of the code, a step that would break something.
+
+Example of a way left open. Before: "A folder has no `AGENTS.md` of its own." After: "A folder
+has one front page, its `README.md`."
+
+A sentence can sound positive and still only close a way. Before: "A sentence stays when its
+reader would do or understand something differently because of it." It says when to leave a
+sentence alone, and the writer has to work out what to do with the rest. After: "Each sentence
+changes what its reader would do or understand. A sentence that changes nothing is rewritten
+until it does, or removed."
+
+Example of a way closed on purpose, from the bridge's reference page: "Do not bind a listener on
+an interface an untrusted party can reach. Under the weaver policy, reachability is weaver
+authority; under any policy, a credential crosses in the clear." The reason is given, so the
+reader knows what they would expose.
+
+### Write what is true now
+
+A page or a code comment says how things are. Who decided, when, and what stood there before
+are kept by Git, where `git log` and `git blame` answer them for any line.
+
+## Code and its comments
+
+The text closest to the code is the code itself: its names, and the comments beside it. These
+lessons cover both.
+
+### A name says what happens, and what a thing holds
+
+The code speaks first. A function's name is a verb that says what the function does. A
+parameter's or a field's name says what it holds, with its unit where it has one. A number that
+matters has a name.
+
+Choosing a name is a judgment, so here are several, each beside the name it replaced.
+
+| Before | After | What the new name tells the reader |
 |---|---|---|
-| A maker using Zengine's Workshop | the package's read-me before the first start; then Workshop's manual, inside Workshop | What do I need to start it? How do I make this? What did that just do? |
-| A weaver running Loom's host | [the documentation's front page](../README.md) | How do I start it? What may run in it? How do I keep it running? |
-| An agent using Workshop or a host through a session | the tool package's guide, and the manual a role answers | What can I do here? What did that just do? |
-| A stranger using Loom or Zengine as a library | the repository's `README.md` | What is it? Can I trust it? How do I build my first weave? |
-| A contributor, human or agent | `CONTRIBUTING.md`, which `AGENTS.md` points to | Where does this live? Why is it this way? What must I not break? How do I prove my change? What will it be judged against? |
-| A reviewer | this design | Does this change hold to the design? |
+| `pump()` | `drain_until_idle()` | that it returns only once nothing is left to deliver, where "pump" read as one bounded turn |
+| `settled(ask)` | `take_settled(ask)` | that reading the answer also removes it, so a second read finds nothing |
+| `one_based_index` | `label_number` | that it holds the number a person reads in a label such as `m3`, which keeps counting as old entries are let go |
+| `ok` | `scheduled` | what is true when it is true: the admission was queued, which is not yet admitted |
+| `kLimit` | `kMaxPendingAsks` | what the number bounds |
 
-## Kinds of text, and what each holds
+### A code comment says what the names cannot
 
-- **Names and code** say what happens.
-- **Comments** say why, what the code must not become, and what cannot be seen from here.
-- **Tests** are code and comments too. A case's name says what it proves, in a sentence, one claim
-  a name, and its comments say why the case has its shape, so that no one simplifies it into a
-  case that passes for the wrong reason. A comment on a single check says what the check rules
-  out, or nothing.
-- **What the program says** is text a maker reads, written in the code and held to principle 2.
-- **A folder's front page** says what the folder is, what its parts are, and how to work on it.
-- **Guides, references and manuals** serve makers and strangers, held to these principles.
-- **Examples and tutorials** are code and steps a reader copies. A check compiles or replays them.
-- **The glossary** says each of the project's own words once: a weave, a weaver, a role. A page
-  explains such a word where a reader first meets it, or links the glossary. Loom's
-  [terminology](../terminology.md) owns every word the two repositories share; Zengine's glossary
-  holds only its own, and links Loom's. A word Loom's glossary holds is the proper name and is
-  kept. A thing is called by its proper name: a word the code uses in a sense of its own gets a
-  proper name the glossary holds, or gives way to plain words for what happens, longer or not.
-  - "Says", of a weave, becomes "sends a message".
-  - "Hand", for one source of presses and keys at a window, is the **input actor**, after the
-    code's own `InputActor`. Its other senses take plain words: the host's wait sends the time,
-    and an area is given to an owner.
-  - "Room" gets no proper name. Each use says what it means, laws included: the area a window
-    gives a pane to draw in, the bounds a layout is solved in, the part of Workshop no pane covers,
-    or plain space.
-- **Laws** stand on public pages in each folder, numbered, each a rule that spans files.
-- **The contributor's guide** holds how to work on the code: `CONTRIBUTING.md`.
-- **The recommended setup** says how we recommend a contributor work, human or agent: a small start
-  file an agent reads first, and the safety net it gives after a compression; a separate clone to
-  work in, and where builds go; which lanes need what hardware, and how to run them on a smaller
-  machine.
-- **The architecture** says once each principle of the code that spans the whole tree.
-- **Decisions** say why a choice was made. A reader reaches one from the place that needs it, by a
-  link, and no one is required to read them.
-- **Issues, commits and pull requests** hold what a change was asked to do and the story of what it
-  did.
-- **Mechanical truth** is the manifests and the checks that hold them. A list a check reads, such
-  as the files that prove a law, is a manifest and not a page.
-- **Frozen history** is kept as it was written, in its own area.
+A code comment adds what no name can: why the code is this way, what it has to stay, or what
+cannot be seen from its line. A code comment that only makes up for a poor name is a sign to
+change the name.
+
+Example, above `parse_u64` in the lexer every text frontend shares: "It refuses a sign:
+`std::stoull` accepts a leading `-` and returns the wrapped value, so `-1` would be
+18446744073709551615, `#-1` a weave that cannot exist and `await -1` eighteen quintillion turns." A
+tidy reader would otherwise hand the text straight to `std::stoull`.
+
+## Why it matters
+
+Every lesson above answers to one reason.
+
+### The pleasure of learning is the new power the learner can exercise
+
+A reader comes to a page wanting to be able to do something. A page that leaves them able to do
+it, and shows them how to do it well, is a pleasure to read, and they come back for the next
+one. That is the reason for every lesson above.
+
+So when you add a fact, add its use: what the reader can now do with it, and what a person who
+has used it for a while would tell them.
+
+## Where each kind of text lives
+
+Each kind of text has one home, and a reader who knows the homes knows where to look. This
+table is the map. To place a new fact, find the row whose reader would come looking for it.
+
+| Kind of text | Its home | What it holds | Who looks there |
+|---|---|---|---|
+| Names and code | the source files | what happens | anyone changing the code |
+| Code comments | beside the code they describe | why, what the code has to stay, what cannot be seen from the line | anyone changing that code |
+| The installed headers | `include/zen/` | what each thing is, its contract, and what happens when the contract is broken | a person using Loom as a library |
+| What the program says | the code that says it | what happened, and what the person can do next | a person running the program |
+| The repository's front page | `README.md` | what Loom is, why it can be trusted, how to build a first weave | a newcomer |
+| The vision | `zen-vision.md` | why Loom and the project it belongs to exist, in its author's own words | anyone asking what Loom is for |
+| The architecture | `DESIGN.md` | the map of Loom's design: its parts in one screen, and the few rules every part keeps | a person who wants the whole before a part |
+| The documentation's front page | `docs/README.md` | the first page for each kind of reader | anyone with a question |
+| The router | `docs/CONTEXT.md` | each topic, sent to its reference page, its laws and its tests | anyone, a person or an agent, looking for what owns a topic |
+| Guides | `docs/guides/` | how to do one thing, from start to finish | a person doing it for the first time |
+| Reference | `docs/reference/` | every call and shape, exactly | a person who knows what they want |
+| Laws | `docs/laws/` | each rule that several files rely on, numbered | a person about to change what a law covers |
+| Decisions | `docs/decisions/` | why a choice was made | a person asking why, by a link from the place that raised the question |
+| Terminology | `docs/terminology.md` | each of Loom's own words, once | anyone who meets a word they do not know |
+| A folder's front page | the folder's `README.md` | what the folder is, its parts, and how to work on it | a person opening the folder |
+| The contributor's guide | `CONTRIBUTING.md` | how to work on the code, with what every task needs first | a contributor |
+| The contributor's pages | `docs/contributing/` | what the guide sends a contributor to: this design, taking an issue, best practices, the recommended setup | a contributor with a question the guide answers elsewhere |
+| The start file | `AGENTS.md` | where an agent reads first: the contributor's guide | an agent's harness |
+| Tests | `tests/` | a case's name says what it proves; its comments say why it has its shape | a person whose change turned a case red |
+| Manifests | the `.txt` lists under `tests/` | the lists a check reads: the suites and entries a green run must hold, the names and values a page may use, the census | a person whose change a check refused |
+| Examples | `examples/`, linked from the guides that use them | whole programs a reader copies; the build compiles each one | a person learning by doing |
+| Records of a time | `docs/evidence/`, `docs/history/`, `archive/` | what was found or decided at a date, kept as written | a person asking how something came to be |
+| Licensing | `LICENSE`, `LICENSING.md`, `THIRD_PARTY_NOTICES.md` | the terms the code is shared under, and the third-party code it bundles | anyone using or sharing the code |
+| Commits, issues and pull requests | Git and GitHub | what a change was asked to do, and the story of what it did | a person tracing one change |
+
+A rule that only one declaration relies on lives in that declaration's code comment. A rule
+that other files rely on is a law, and a code comment names it inside a sentence that says the
+rule.
+
+### What the checks hold
+
+A check holds what a machine can judge: a link reaches a page, a name used in a page names
+something in the code, a value copied into a page equals its owner, a change called
+comment-only changes no code, and a page carries no private id: a name the maintainers use
+among themselves, such as the code for a phase of their work. The
+[contributor's guide](../../CONTRIBUTING.md) says which names those are.
+
+Whether words are plain, whether a line stands on the lines before it, and whether a page
+leaves its reader able to act are judged by a person: a reviewer, or a fresh reader trying a
+real task.
+
+## Closing summary
+
+This page set out one aim, that you can now write a page that empowers its reader to act on its
+subject, and the lessons that serve it. Having read it, you should be equipped to do the
+following:
+
+- Open a page with a summary that frames it and names the few words it leans on, and close it
+  with one a reader can check themselves against.
+- Write a draft line by line and read it to find each place that leans on something not yet said.
+- Judge a sentence by whether it moves its reader on from what they already knew and expected.
+- Put a fact where its reader would look first, and link to it from the other places.
+- Say what a reader can do, and where a way is closed, say why.
+
+If one of these feels out of reach, the lesson that covers it is the place to read again. If it
+still does after that, this page has a gap, and an issue saying where is welcome.
+
+------------------------------------------------------------------------------------------
+
+## When using agents
+
+An agent can write and edit documentation, and even add to this document. Three habits help make
+its work text you can accept.
+
+- **Give it this page, the contributor's guide and the code being changed.** That is the whole
+  of what a writer here has to read first.
+- **Have it check each reworded sentence against what the sentence describes.** A rewrite is a
+  claim about the code. A reworded code comment can read perfectly well and no longer match the
+  code: a version of the sandbox's descriptor comment, the example under "Small in what the reader
+  must hold", that left out "except those in `keep`" would
+  describe one of the code's two cases as though it were the only one. The code decides which
+  wording is true, so each rewrite is read beside it.
+- **Have a fresh reader try a real task from the page.** Give a person, or an agent that has not
+  seen the code, a task the page should make possible. Where they go wrong is a line to fix.
+
+What only an agent needs on a page goes at the page's end, after the closing summary.
