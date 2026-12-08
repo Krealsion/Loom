@@ -17,8 +17,8 @@ that follow from that aim, in brief:
 - Text describes what can be done, in plain words and whole sentences.
 - The code speaks first, and a code comment says what it cannot.
 
-After the lessons come a section for people whose agents write for them, and a reference: where
-each kind of text lives, and what the checks hold.
+After the lessons comes a reference: where each kind of text lives, and what the checks hold.
+The page ends, after its closing summary, with advice for people whose agents write for them.
 
 ### Glossary
 
@@ -39,6 +39,9 @@ the one that leaves the reader more capable.
 
 ## The shape of a page
 
+A reader meets a page's shape before any of its sentences. These lessons give a page a shape
+that tells its reader where they are and what each part is for.
+
 ### Start with a summary, and end with one
 
 The opening summary gives the reader a frame: what the page is for, what it holds, and the few
@@ -58,12 +61,17 @@ A sentence uses only what the page has already said: no word the reader has yet 
 pointer to another part of the page that they have to go and find, no "as explained below". A
 line that needs something the page has not yet given is an issue to file and resolve.
 
+A link to a later part is welcome where it offers more to a curious reader. It is a fault only
+where the reader has to follow it to understand the sentence in front of them.
+
 ### One idea a paragraph
 
 A paragraph makes one point, and the next paragraph makes the next. A reader with a question
 then knows which paragraph it belongs to, and so does the person who answers it.
 
 ## What goes on the page
+
+A page has room for what its reader will use. These lessons decide what earns that room.
 
 ### Each sentence changes what its reader would do or understand
 
@@ -85,8 +93,8 @@ waiting when the call began, and what the number it returns counts.
 ### Small in what the reader must hold
 
 A person holds ideas, and an idea needs something familiar to attach to. A long sentence in
-plain words that attaches to what the reader knows is lighter than a short one in private words.
-So a page is kept small in ideas, and takes the words those ideas need.
+plain words that attaches to what the reader knows is lighter than a short one in words only
+its writers know. So a page is kept small in ideas, and takes the words those ideas need.
 
 Example, from the sandbox's header, above the function a child runs before it starts its
 program. Before: "Child-side, async-signal-safe: THE EXEC-BOUNDARY DESCRIPTOR POLICY." After:
@@ -119,12 +127,18 @@ arrives at the same words.
 
 ## The words
 
+The same fact can be worded so that it helps its reader or so that it slows them. These lessons
+are about the wording of a sentence.
+
 ### Plain words, in whole sentences
 
 A whole sentence has a subject and a verb, so the reader is told who does what. Plain words are
 the ones a programmer from outside the project already uses.
 
-A label is the one place for a phrase: the name of a unit, an argument or a numbered step.
+A short code comment that only names the thing beside it may be a phrase: the unit of a field,
+an argument, a closing brace, a numbered step of a test. `///< records held right now, in all
+windows` is one. A code comment that explains, warns or closes a way is written in whole
+sentences.
 
 ### Call a thing by its proper name, and explain it where it is first met
 
@@ -165,6 +179,9 @@ are kept by Git, where `git log` and `git blame` answer them for any line.
 
 ## Code and its comments
 
+The text closest to the code is the code itself: its names, and the comments beside it. These
+lessons cover both.
+
 ### A name says what happens, and what a thing holds
 
 The code speaks first. A function's name is a verb that says what the function does. A
@@ -193,6 +210,8 @@ a weave that cannot exist and `await -1` eighteen quintillion turns." A tidy rea
 otherwise hand the text straight to `std::stoull`.
 
 ## Why it matters
+
+Every lesson above answers to one reason.
 
 ### The pleasure of learning is the new power the learner can exercise
 
@@ -243,7 +262,9 @@ rule.
 
 A check holds what a machine can judge: a link reaches a page, a name used in a page names
 something in the code, a value copied into a page equals its owner, a change called
-comment-only changes no code, and a page carries no private word.
+comment-only changes no code, and a page carries no private id: a name the maintainers use
+among themselves, such as the code for a phase of their work. The
+[contributor's guide](../../CONTRIBUTING.md) says which names those are.
 
 Whether words are plain, whether a line stands on the lines before it, and whether a page
 leaves its reader able to act are judged by a person: a reviewer, or a fresh reader trying a
@@ -276,7 +297,8 @@ its work text you can accept.
   of what a writer here has to read first.
 - **Have it check each reworded sentence against what the sentence describes.** A rewrite is a
   claim about the code. A reworded code comment can read perfectly well and no longer match the
-  code: a version of the descriptor comment that left out "except those in `keep`" would
+  code: a version of the sandbox's descriptor comment, the example under "Small in what the reader
+  must hold", that left out "except those in `keep`" would
   describe one of the code's two cases as though it were the only one. The code decides which
   wording is true, so each rewrite is read beside it.
 - **Have a fresh reader try a real task from the page.** Give a person, or an agent that has not

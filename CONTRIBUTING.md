@@ -3,8 +3,9 @@
 The guide for everyone who changes Loom, a person or an agent: one reader with one path. Read
 [what any task needs](#what-any-task-needs) before any task; [the reference](#reference) after it
 is read when a question needs it. Every page and comment is written to
-[the documentation's design](docs/contributing/documentation-design.md), and
-[the recommended setup](docs/contributing/recommended-setup.md) helps you choose a machine, a
+[the documentation's design](docs/contributing/documentation-design.md), and a new page starts
+from [the page format](docs/contributing/page-format.md) beside it.
+[The recommended setup](docs/contributing/recommended-setup.md) helps you choose a machine, a
 clone and a harness.
 
 [Zengine](https://github.com/Krealsion/Zengine) shares part of this guide and links it from its
