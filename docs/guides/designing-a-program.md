@@ -6,10 +6,12 @@
 is about dividing one into weaves. Once you have read it, you can lay out a program's parts and
 say why each part is where it is.
 
-The page uses the words of [the mental model](mental-model.md), so read that first: a weave, the
-host, a grant, a `Mail`, a turn of the bus. Each section links the law or page that owns its rule,
-and [best practices](../contributing/best-practices.md#designing-a-program-on-loom) shows the rules
-applied to a real program. In order, it covers:
+The page uses the words of [the mental model](mental-model.md) and of writing a weave, so read those
+first: a weave, the host, a grant, a `Mail`, a turn of the bus, and the declarations a weave makes
+(`Accept<...>`, `Emit<...>`, `Provides<In>`). It also uses a role, a named slot one weave holds at a
+time, through which others reach whoever holds it. Each section links the law or page that owns its
+rule, and [best practices](../contributing/best-practices.md#designing-a-program-on-loom) shows the
+rules applied to a real program. In order, it covers:
 
 - the host, which starts the weaves and keeps only the roots;
 - splitting a program until a piece is too small to be useful alone;
@@ -23,8 +25,8 @@ applied to a real program. In order, it covers:
 
 ## A program is weaves, and the host only starts them
 
-The host is the program that holds the `Switchboard`. It keeps the roots: which weaves run, the
-grant each is given, and the one wait the program rests in between turns of its bus
+The host is the program that holds the `Switchboard`, the bus itself. It keeps the roots: which
+weaves run, the grant each is given, and the one wait the program rests in between turns of its bus
 (`loom::host::Reactor`, then `pump_pending()`). Everything else the program does is in its weaves,
 and they reach one another three ways: by messages; by calls, in which a weave asks a function
 another weave provides for an answer inside its own turn; and by Senses, in which a weave reads the
@@ -58,7 +60,8 @@ usually decide it, and shows them on a real program.
 Each part of a program's source is one of five kinds, and each reaches only what its kind needs, so
 that a part can be built, tested and replaced apart from the rest:
 
-- A **weave** holds state or answers others, and speaks only through its `Mail`.
+- A **weave** holds state or answers others, and speaks only through its `Mail`, which carries its
+  messages, its calls and its reads of Senses.
 - A **host** starts the weaves, and holds the `Switchboard`, the kernel that loads weaves, and
   `loom::host`.
 - A **library** is code that several weaves share: functions of their arguments, which hold no
@@ -68,7 +71,8 @@ that a part can be built, tested and replaced apart from the rest:
   belongs to.
 - A **test** runs what it tests as the program does.
 
-Zengine holds its whole tree to these kinds, and each kind to what it may include, with a census
+[Zengine](https://github.com/Krealsion/Zengine), a set of packages built on Loom, holds its whole
+tree to these kinds, and each kind to what it may include, with a census
 ([five kinds](https://github.com/Krealsion/Zengine/blob/f31901f351d764edaae0403309c70c73f2e039a4/docs/architecture/README.md#every-unit-is-one-of-five-kinds)).
 
 ## One fact, one owner
@@ -80,8 +84,9 @@ or a weave chose, as the owner's declared state, which the bus snapshots and rev
 
 A Sense is the latest observation its owner chose to claim, never current state
 ([SENSE-01](../laws/sense-laws.md#sense-01--a-claim-is-authored-observation-not-shared-state)),
-and a claim Loom derives is made at each read from the bus's live tables, so it is never behind
-them ([SENSE-08](../laws/sense-laws.md#sense-08--a-derived-claim-is-made-at-each-read-and-is-never-behind-what-it-is-made-of)).
+and a claim Loom derives, rather than a weave authors, is made at each read from the bus's live
+tables, so it is never behind them
+([SENSE-08](../laws/sense-laws.md#sense-08--a-derived-claim-is-made-at-each-read-and-is-never-behind-what-it-is-made-of)).
 
 ## Who acts
 
@@ -108,10 +113,12 @@ being loaded, or because a file named it
   delivery, so a service can be replaced while its callers keep working
   ([MSG-04](../laws/messaging-laws.md#msg-04--role-addressing-is-destination-not-authorship),
   [replacing a service](replacing-a-service.md)).
-- **Name a thing by its limits.** `drain_until_idle()` does not return while work keeps arriving,
-  and its name is where that is said ([the drain](../terminology.md)).
-- **Make the wrong path the hard one.** A handler holds a `Mail`, which cannot do the host's work,
-  and bytes that have not met the gate have no accessors
+- **Name a thing by its limits.** A name that says where a function stops warns every caller who
+  reads it: `drain_until_idle()` does not return while work keeps arriving, and its name says so
+  ([the drain](../terminology.md)).
+- **Make the wrong path the hard one.** Give a part a surface on which the mistake cannot be
+  written: a handler holds a `Mail`, which cannot do the host's work, and bytes that have not met
+  the gate have no accessors
   ([GATE-02](../laws/admission-laws.md#gate-02--untrusted-until-proven)). A part that cannot
   express a mistake needs no rule against it.
 
@@ -123,8 +130,9 @@ began the turn, `mail.turn_ms()`, and the date beside it, `mail.turn_date_ms()`
 is handed the same time, and a suite can move it, so a handler reads no clock of its own.
 
 Use the time for durations and deadlines: it is read from the host's steady clock, which only moves
-forward. Use the date for a person and a record: it is read from the calendar, which can be set, so
-nothing is scheduled on it.
+forward and counts from a starting point of the machine's own, so it measures within a run. Use the
+date for a person and for a record kept past a restart: it is read from the calendar, which can be
+set, so nothing is scheduled on it.
 
 A time a sender writes into a shape is that sender's claim about the time, which its reader cannot
 check; the turn's time is the bus's, as the sender stamp is.
