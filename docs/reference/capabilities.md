@@ -410,7 +410,9 @@ The floor: unknown mods mount with the default grant plus a send-rule to the
 storage **role**. Anything above the floor is a persisted, content-hash-keyed
 grant record only the host writes. Brokers prove the pattern: an
 out-of-process **StorageBroker** (role `"storage"`) scopes each mod's keyspace
-by the stamped sender; a **NetworkBroker** (role `"net"`) does allow-listed
+by the stamped sender, a number each run of the host hands out anew, and so
+keeps it for that run alone: a broker newly made empties its root before it
+serves anyone; a **NetworkBroker** (role `"net"`) does allow-listed
 TCP for weaves that themselves hold no OS network capability. The ask
 (`zen.CapabilityAsk`, `ZEN_ASK`) is advice, never authority.
 

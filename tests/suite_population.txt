@@ -52,7 +52,7 @@ manager            kernel    43
 host_questions     kernel    7
 capabilities       kernel    4
 isolation          posix     40
-policy             posix     23
+policy             posix     24
 
 host_policy        portable  38
 host_input         portable  13

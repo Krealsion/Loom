@@ -88,7 +88,8 @@ public:
     /// Mount the StorageBroker out of process with host-granted FsAccess::WriteScoped to
     /// `storage_root` only (created if absent), permission to reply StorageValue to any mod, and
     /// the role "storage", so floored mods reach it by role. Its storage is keyed by the
-    /// sender's WeaveId, which a restart does not keep, so a mod's data lasts one session.
+    /// sender's WeaveId, which every run of the host counts again, so a mod's data lasts one run:
+    /// the broker empties `storage_root` before it serves a run's first message.
     OutOfProcessResult mount_broker(const std::string& name, const std::string& so_path,
                                     const std::string& storage_root);
 
