@@ -64,12 +64,14 @@ constexpr std::int64_t kCallOnce = 3;      ///< calls `role`'s function once, `w
 constexpr std::int64_t kDoors = 4;         ///< asks one of the host's doors again, for ever
 constexpr std::int64_t kControls = 5;      ///< writes `kControlBytes` to its standard error
 constexpr std::int64_t kTrap = 6;          ///< executes `unreachable`
+constexpr std::int64_t kCallTwice = 7;     ///< calls `role`'s function twice, `work` of `size`
 
 // ---- the function's acts ------------------------------------------------------------------------
 constexpr std::int64_t kAdd = 0;         ///< answers `size + 1`
 constexpr std::int64_t kSpin = 1;        ///< never returns
 constexpr std::int64_t kWriteWords = 2;  ///< writes exactly `size` bytes of words, and fails
 constexpr std::int64_t kWriteAnswer = 3; ///< writes exactly `size` bytes as its answer
+constexpr std::int64_t kBurn = 4;        ///< counts to `size` by ones, then answers as `kAdd`
 
 /// How much of a call's words an answer carries back.
 constexpr std::size_t kWordsKept = 256;

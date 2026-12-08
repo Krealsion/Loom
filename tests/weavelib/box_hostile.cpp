@@ -56,8 +56,9 @@ public:
         if (ask.act == kFloodSnapshot) {
             g_snapshot_flood = ask.size;
         }
-        if (ask.act == kCalls || ask.act == kCallOnce) {
-            const std::int64_t times = ask.act == kCalls ? ask.size : 1;
+        if (ask.act == kCalls || ask.act == kCallOnce || ask.act == kCallTwice) {
+            const std::int64_t times =
+                ask.act == kCalls ? ask.size : ask.act == kCallTwice ? 2 : 1;
             const HostileWork work{ask.work, ask.act == kCalls ? 1 : ask.size};
             for (std::int64_t i = 0; i < times; ++i) {
                 const Called<HostileDone> got = mail.call<HostileDone>(ask.role, work);
@@ -85,6 +86,11 @@ public:
         if (work.act == kSpin) {
             for (volatile std::int64_t spun = 0;;) {
                 spun = spun + 1;
+            }
+        }
+        if (work.act == kBurn) {
+            for (volatile std::int64_t counted = 0; counted < work.size;) {
+                counted = counted + 1;
             }
         }
         return HostileDone{work.size + 1};

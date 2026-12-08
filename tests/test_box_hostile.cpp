@@ -238,6 +238,20 @@ TEST_CASE("a snapshot that writes past its box's memory bound traps the instance
     CHECK(h.answers.back().count == 2); // the first ask's state, and this ask
 }
 
+TEST_CASE("each entry's writes are counted from nothing: snapshots that together pass the bound "
+          "are each taken") {
+    Hostile h;
+    REQUIRE_MESSAGE(h.box.ok, h.box.error);
+    // Three snapshots of half the bound: any two of them, counted as one entry's, would pass it.
+    for (int entry = 0; entry < 3; ++entry) {
+        h.ask(kFloodSnapshot, kBoxDefaultMemoryBytes / 2);
+    }
+    h.ask(kCount);
+    CHECK(h.answers.size() == 4);
+    CHECK(h.failed == 0);
+    CHECK(has(h.containment(), " reloads after a trap: 0 of "));
+}
+
 TEST_CASE("a function's answer may fill what the host holds of one entry, and one byte more ends "
           "the function in words") {
     Hostile h;
@@ -328,6 +342,38 @@ TEST_CASE("a function a boxed weave calls runs on that entry's own steps: one th
     h.ask(kCount);
     REQUIRE(h.answers.size() == 2);
     CHECK(h.answers.back().count == 2);
+}
+
+TEST_CASE("an entry and the functions it calls spend one entry's steps between them: two calls "
+          "that each need more than half end the delivery") {
+    Hostile h(calling_itself());
+    REQUIRE_MESSAGE(h.box.ok, h.box.error);
+    // How far the function counts on one entry's steps, measured here and written nowhere:
+    // called by native code its run is an entry of its own, so the largest count it finishes is
+    // what an entry buys. Found by doubling, then narrowed to within a sixty-fourth.
+    const auto finishes = [&h](std::int64_t count) {
+        return static_cast<bool>(call_work(h.bus, {kBurn, count}));
+    };
+    std::int64_t most = std::int64_t{1} << 16;
+    REQUIRE(finishes(most));
+    while (finishes(most * 2)) {
+        most *= 2;
+        REQUIRE(most < (std::int64_t{1} << 40));
+    }
+    for (std::int64_t more = most / 2; more >= most / 64; more /= 2) {
+        if (finishes(most + more)) {
+            most += more;
+        }
+    }
+    // Five eighths of that: one call fits in what the weave's entry has left, and two do not.
+    const std::int64_t count = most / 8 * 5;
+    h.ask(kCallOnce, count, kRole, kBurn);
+    REQUIRE(h.answers.size() == 1);
+    CHECK(h.answers.back().answered == 1);
+    h.ask(kCallTwice, count, kRole, kBurn);
+    CHECK(h.failed == 1);
+    CHECK(h.answers.size() == 1);
+    CHECK(has(h.containment(), " reloads after a trap: 1 of "));
 }
 
 TEST_CASE("an entry gets back the steps its functions left: a hundred calls in one delivery are "
