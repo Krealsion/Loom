@@ -271,7 +271,7 @@ that enforces part of it, and the reach that mechanism has.
 | **B3** | OS capability | user + network namespace | `os_cap` — `Network` today |
 | **B4** | filesystem view | private mount namespace, `pivot_root` | `FsAccess`, all five graduated levels |
 | **B5** | quantitative resource | a per-weave cgroup-v2 leaf | `ResourceLimits` — memory, pids, cpu weight |
-| **the box** | the module's own memory | Wasmtime, in the host's process (`LOOM_ENABLE_WASM`) | crash containment and host-memory separation without a process; memory from `ResourceLimits` and a step bound per entry; no OS capability, no filesystem — [below](#the-box-a-weave-built-as-a-webassembly-module) |
+| **the box** | the module's own memory | Wasmtime, in the host's process (`LOOM_ENABLE_WASM`) | crash containment and host-memory separation without a process; memory from `ResourceLimits`; steps, time at its imports and the bytes it hands the host, each bounded per entry; no OS capability, no filesystem — [below](#the-box-a-weave-built-as-a-webassembly-module) |
 
 **They are not a ladder.** A higher number does not contain a lower one, and
 nothing here is monotone:
@@ -342,21 +342,21 @@ its own, not B2 plus something: it needs no child process. Against the tiers:
   level other than `None` is **refused at the mount, in words, and never
   narrowed**; a boxed weave that needs the network or storage asks a broker by
   role, as a contained one does.
-- **B5, in part.** Memory comes from `ResourceLimits`; steps, which B5 has no
-  word for, are bounded per entry from the host
-  ([bounds](bounds.md#a-boxed-weave-loom_enable_wasm)); a `pids` ceiling holds,
-  since a box starts no process; a cpu weight is refused, since the box runs on
-  the host's own thread.
+- **B5, in part.** Memory comes from `ResourceLimits`. Steps, which B5 has no word for, are bounded
+  per entry from the host, and so are an entry's time, read at each import the module calls, and
+  the bytes the host holds of what an entry writes
+  ([bounds](bounds.md#a-boxed-weave-loom_enable_wasm)). A `pids` ceiling holds, since a box starts
+  no process; a cpu weight is refused, since the box runs on the host's own thread.
 
-The box is judged once and reported per instance. Its import set is judged when
-the module is opened and cannot change after; its memory is fixed at the mount
-and its steps at every entry. **`Kernel::containment(name)` says what one boxed
-instance is held to**, from the box's own state and never from the grant's ask:
-the runtime, crash containment or its quarantine, its memory and whose bound it
-is, its steps, the reach it is refused, the reloads its traps have spent, and the
-tier's scope below. After a reload it describes the image then running, so a
-weave reloaded from its library into its module says the box's line, and back in
-its library the note.
+The box is judged once and reported per instance. Its file's size and its import set are judged
+when the module is opened, from the file's own bytes before anything is compiled, and cannot
+change after; its memory is fixed at the mount, and its steps, its time and what the host holds
+of it at every entry. **`Kernel::containment(name)` says what one boxed instance is held to**,
+from the box's own state and never from the grant's ask: the runtime, crash containment or its
+quarantine, its memory and whose bound it is, its steps and its time, the reach it is refused,
+the reloads its traps have spent of those a box gives, and the tier's scope below. After a reload
+it describes the image then running, so a weave reloaded from its library into its module says
+the box's line, and back in its library the note.
 
 **The box's honest threat tier: escape-tier for memory and reach, bounded by the
 runtime's correctness; abuse-tier for time; nothing for side channels.** The
@@ -371,21 +371,33 @@ as its runtime:
   trusts at the process-memory level, like any in-process code: a bug in its
   compiler or runtime is an escape. The claim is "contained unless Wasmtime is
   wrong". A box inside a process boundary too, and seccomp, are named and unbuilt.
-- **Abuse-tier for time.** The step bound ends every entry, and between entries
-  the module does not run at all; within the bound it may spend its steps on every
-  delivery it is given.
+- **Abuse-tier for time.** Its steps end every entry, and the host's clock ends one at the next
+  import it calls once `kBoxEntryMilliseconds` have passed; between entries the module does not
+  run at all. Each delivery it is given may spend both in full. Steps count
+  instructions and not time, and the clock is read only at an import, so a module that calls none
+  holds the host's thread until its steps end, which measured seconds
+  ([what a box does not bound](bounds.md#a-boxed-weave-loom_enable_wasm)): a boxed weave can slow
+  its host, and cannot hold it.
 - **Nothing for side channels.** The box withholds the clock, the turn's time and
   date a delivery carries included, unless its grant gives it time
   (`Grant::with_time`); but the host's own delivery rhythm is a clock, and timing and
   speculative-execution channels are not addressed. A contained child is handed the
   turn's time across the pipe on the same grant
   ([the turn's time](dynamic-abi.md#the-turns-time)).
-- **A provider's function, imposed pure.** A boxed weave's provided function runs
-  in a store of its own, made for the call and dropped after it: no weave is made
-  in it, it is held to the box's default memory and one entry's steps, and every
-  door refuses there. It can reach no weave, its own included, and nothing it
-  writes outlives the call
+- **A provider's function, imposed pure.** A boxed weave's provided function runs in a store of
+  its own, made for the call and dropped after it: no weave is made in it, it is held to the
+  box's default memory, and every door refuses there. It can reach no weave, its own included,
+  and nothing it writes outlives the call. Its whole run is one entry; called from a boxed
+  weave's entry it has no entry of its own and runs on the steps and the time that entry has
+  left, so a module buys neither by calling
   ([calls](messaging.md#calls-a-function-of-its-argument-alone)).
+- **What a module hands its host, bounded.** The host holds of one entry's writes to its sinks
+  no more than the box's own memory bound, and a write past it traps the instance before a byte
+  is copied. What a module writes to its standard output, the names it gives its imports and the
+  words the runtime says of its traps reach the host as one bounded line each, every byte
+  outside printable ASCII spelled out, so a module forges no line of the host's and steers no
+  terminal. A box gives an instance at most `kBoxMaxReloads` reloads, whatever its weave's own
+  policy names.
 - **Not denial of service through the host.** Host-side decode of the module's
   bytes spends the decode bound, and what its waiting messages hold is bounded as
   a whole, counted before they are decoded
@@ -398,7 +410,9 @@ The floor: unknown mods mount with the default grant plus a send-rule to the
 storage **role**. Anything above the floor is a persisted, content-hash-keyed
 grant record only the host writes. Brokers prove the pattern: an
 out-of-process **StorageBroker** (role `"storage"`) scopes each mod's keyspace
-by the stamped sender; a **NetworkBroker** (role `"net"`) does allow-listed
+by the stamped sender, a number each run of the host hands out anew, and so
+keeps it for that run alone: a broker newly made empties its root before it
+serves anyone; a **NetworkBroker** (role `"net"`) does allow-listed
 TCP for weaves that themselves hold no OS network capability. The ask
 (`zen.CapabilityAsk`, `ZEN_ASK`) is advice, never authority.
 

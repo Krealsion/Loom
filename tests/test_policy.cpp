@@ -582,6 +582,57 @@ TEST_CASE("reload-keeps-state: stored data survives a broker implementation relo
     std::filesystem::remove_all(root);
 }
 
+TEST_CASE("what one run stored is not there for the next: a mod given an earlier mod's number "
+          "reads nothing of it") {
+    {
+        Switchboard bus;
+        IsolationHost host(bus, kHostExe);
+        ZEN_REQUIRE_ENFORCEABLE(host.enforcement(), ZEN_FLOOR_CAPS,
+                                "a broker newly made serves nothing an earlier run stored");
+    }
+    const std::string root = "/tmp/zen_storage_runs";
+    std::filesystem::remove_all(root);
+    // One run of a host over `root`: a broker, then one mod, which stores `put` under "k" when
+    // there is one, and reads "k" back. A run counts its weaves from 1 again, so each run's mod
+    // is given the number the last run's had.
+    struct Run {
+        loom::WeaveId mod{};
+        std::string read;
+    };
+    const auto run = [&root](const std::string& put) -> Run {
+        Switchboard bus;
+        IsolationHost host(bus, kHostExe);
+        OutOfProcessResult broker = host.mount_broker("broker", ZEN_SO_STORAGE_BROKER, root);
+        REQUIRE_MESSAGE(broker.ok, broker.error);
+        OutOfProcessResult mod = host.mount_mod("mod", ZEN_SO_STORAGE_CLIENT);
+        REQUIRE_MESSAGE(mod.ok, mod.error);
+        Run out{mod.id, ""};
+        bool have = false;
+        bus.add_observer([&](const BusEvent& e) {
+            if (e.kind == EventKind::Delivered && e.schema_name == "StorageValue" &&
+                e.payload != nullptr && e.target == mod.id) {
+                const loom::Bytes& v = e.payload->get("value")->as_bytes();
+                out.read = std::string(v.begin(), v.end());
+                have = true;
+            }
+        });
+        if (!put.empty()) {
+            bus.send(mod.id, Message(loom::to_value(storage::DoPut{"k", bytes_of(put)})));
+        }
+        bus.send(mod.id, Message(loom::to_value(storage::DoGet{"k"})));
+        REQUIRE(host.run_until([&] { return have; }, 4000));
+        return out;
+    };
+    const Run first = run("the first run's");
+    REQUIRE(first.read == "the first run's");
+    const Run second = run("");
+    // The premise: the second run's mod is the first's by number, so a broker that kept the
+    // first run's files would hand them to it.
+    REQUIRE(second.mod == first.mod);
+    CHECK(second.read.empty());
+    std::filesystem::remove_all(root);
+}
+
 TEST_CASE("broker-down degrades gracefully: a mod's storage send is NoSuchTarget, the mod stays None") {
     Switchboard bus;
     IsolationHost host(bus, kHostExe);
@@ -738,7 +789,7 @@ TEST_CASE("allow-list scoping: the broker refuses a disallowed destination and n
 // process-global tally would count isolation's proofs too in the `all` lane, and a floor would
 // then pass with every one of policy's own neutered.
 TEST_CASE("enforcement coverage: the floor proofs actually executed, not silently skipped") {
-    ZEN_ENFORCEMENT_POPULATION(11);
+    ZEN_ENFORCEMENT_POPULATION(12);
 }
 
 } // TEST_SUITE

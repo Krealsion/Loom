@@ -19,11 +19,12 @@
 #include <wasmtime.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <exception>
 #include <fstream>
-#include <iterator>
 #include <limits>
 #include <mutex>
 #include <string_view>
@@ -33,12 +34,61 @@ namespace loom::detail {
 
 namespace {
 
-// ---- Wasmtime's words ---------------------------------------------------------------------------
+using Clock = std::chrono::steady_clock;
+
+// ---- words the box did not choose ---------------------------------------------------------------
+
+/// Bytes a module or the runtime chose, as part of one line a host can print: printable ASCII as
+/// it is, a backslash doubled, a line feed as `\n`, every other byte as `\xNN`. At most
+/// `kBoxLogBytes` of them are said, and the rest counted, so no such line ends early, starts
+/// another, steers a terminal, or runs on.
+std::string plain(std::string_view bytes) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    const std::size_t said = std::min(bytes.size(), kBoxLogBytes);
+    std::string out;
+    out.reserve(said);
+    for (std::size_t i = 0; i < said; ++i) {
+        const auto c = static_cast<unsigned char>(bytes[i]);
+        if (c == '\\') {
+            out += "\\\\";
+        } else if (c == '\n') {
+            out += "\\n";
+        } else if (c >= 0x20 && c < 0x7f) {
+            out += static_cast<char>(c);
+        } else {
+            out += "\\x";
+            out += kHex[c >> 4];
+            out += kHex[c & 0x0f];
+        }
+    }
+    if (said < bytes.size()) {
+        out += " [" + std::to_string(bytes.size() - said) + " bytes more]";
+    }
+    return out;
+}
+
+/// The runtime's words for an error or a trap, through `plain`, the cause first. Wasmtime says
+/// the module's call stack before the cause, and names each frame from the module's own bytes:
+/// in that order a deep stack, or a long name, would push the cause past what `plain` keeps.
+std::string runtime_words(std::string_view said) {
+    while (!said.empty() && (said.back() == '\0' || said.back() == '\n')) {
+        said.remove_suffix(1);
+    }
+    // The last such line is the runtime's own: a frame's name can only come before it.
+    static constexpr std::string_view kCause = "\nCaused by:\n";
+    const std::size_t at = said.rfind(kCause);
+    if (at == std::string_view::npos) {
+        return plain(said);
+    }
+    std::string_view cause = said.substr(at + kCause.size());
+    cause.remove_prefix(std::min(cause.find_first_not_of(' '), cause.size()));
+    return plain(std::string(cause) + "; " + std::string(said.substr(0, at)));
+}
 
 std::string error_text(wasmtime_error_t* e) {
     wasm_byte_vec_t m;
     wasmtime_error_message(e, &m);
-    std::string s(m.data, m.size);
+    std::string s = runtime_words(std::string_view(m.data, m.size));
     wasm_byte_vec_delete(&m);
     wasmtime_error_delete(e);
     return s;
@@ -47,7 +97,7 @@ std::string error_text(wasmtime_error_t* e) {
 std::string trap_text(wasm_trap_t* t) {
     wasm_byte_vec_t m;
     wasm_trap_message(t, &m);
-    std::string s(m.data, m.size);
+    std::string s = runtime_words(std::string_view(m.data, m.size));
     wasm_byte_vec_delete(&m);
     wasm_trap_delete(t);
     return s;
@@ -228,9 +278,15 @@ struct Box {
     /// The value the weave was made with, the bytes the host admitted; a remaking uses it again.
     std::string made_with;
     bool made = false;
+    /// Whether the weave's policy names more reloads than a box gives (`kBoxMaxReloads`).
+    bool reloads_capped = false;
     /// What the module wrote to its standard output and error in this entry, and what was dropped.
     std::string log;
     std::size_t log_dropped = 0;
+    /// When this entry's time ends (`kBoxEntryMilliseconds`), read at every import.
+    Clock::time_point deadline = Clock::time_point::max();
+    /// The bytes this entry has written to the host's sinks, held to `held_bound`.
+    std::uint64_t sunk = 0;
 };
 
 Box* box_of(wasmtime_caller_t* caller) {
@@ -277,7 +333,40 @@ bool name_at(wasmtime_context_t* cx, const wasmtime_memory_t& mem, std::uint32_t
     return false;
 }
 
-void refuel(Box& b) { (void)wasmtime_context_set_fuel(b.cx, kBoxStepsPerEntry); }
+/// The most the host holds of one entry's writes to its sinks, and of one reading for the
+/// module: the box's own memory bound, which is wasm32's ceiling when the grant lifts it. A
+/// module holds every byte it writes or is handed inside that memory, so no weave that writes
+/// each value once reaches this.
+std::uint64_t held_bound(const Box& b) {
+    return b.memory_limit < 0 ? std::uint64_t{1} << 32
+                              : static_cast<std::uint64_t>(b.memory_limit);
+}
+
+/// Start an entry: its steps, its time, and nothing yet written to the host's sinks.
+void begin_entry(Box& b) {
+    (void)wasmtime_context_set_fuel(b.cx, kBoxStepsPerEntry);
+    b.deadline = Clock::now() + std::chrono::milliseconds(kBoxEntryMilliseconds);
+    b.sunk = 0;
+}
+
+/// What a boxed weave's entry lends the function it calls: the steps it has left, and its own
+/// deadline. The function's store runs on them, and `steps` comes back as what it left.
+struct Lent {
+    std::uint64_t steps;
+    Clock::time_point deadline;
+};
+
+/// The loan of the call a box's `call` door has in progress on this thread, and null outside
+/// one: how `box_provide` learns that its caller is a boxed weave's entry.
+thread_local Lent* lent_now = nullptr;
+
+struct Lending {
+    Lent* const outer = lent_now;
+    explicit Lending(Lent& lent) noexcept { lent_now = &lent; }
+    ~Lending() { lent_now = outer; }
+    Lending(const Lending&) = delete;
+    Lending& operator=(const Lending&) = delete;
+};
 
 /// Host bytes copied into fresh module memory from the module's own allocator; 0 on failure.
 std::int32_t copy_in(Box& b, const std::uint8_t* data, std::size_t len, std::string& why) {
@@ -378,15 +467,26 @@ BOX_CB(zh_sink_write) {
     BOX_UNUSED;
     Door d(caller);
     const std::uint8_t* p = nullptr;
-    if (!d.bytes(u32(args, 1), u32(args, 2), &p)) {
+    const std::uint32_t len = u32(args, 2);
+    if (!d.bytes(u32(args, 1), len, &p)) {
         return outside_bytes();
     }
-    if (u32(args, 0) == 0 && d.b.sink.write != nullptr) {
-        d.b.sink.write(d.b.sink.ctx, p, u32(args, 2)); // the host's sink copies at once
+    // The answer's sink (0) or the words' (1); any other handle, or one with no sink behind it
+    // in this entry, copies nothing.
+    const std::uint32_t handle = u32(args, 0);
+    const ZenByteSink to = handle == 0 ? d.b.sink : handle == 1 ? d.b.words : ZenByteSink{};
+    if (to.write == nullptr) {
+        return nullptr;
     }
-    if (u32(args, 0) == 1 && d.b.words.write != nullptr) {
-        d.b.words.write(d.b.words.ctx, p, u32(args, 2));
+    // Judged before a byte is copied: each write names a span inside the module's memory, and
+    // only their sum over the entry can pass what the host will hold.
+    const std::uint64_t bound = held_bound(d.b);
+    if (len > bound - std::min(bound, d.b.sunk)) {
+        return trap("the module wrote more to the host's sinks in one entry than the host holds (" +
+                    std::to_string(bound) + " bytes)");
     }
+    d.b.sunk += len;
+    to.write(to.ctx, p, len); // the host's sink copies at once
     return nullptr;
 }
 
@@ -657,15 +757,24 @@ BOX_CB(zh_sense_role_claim) {
     return answer(results, st);
 }
 
-/// A reading the host wrote: kept host-side, then handed into the module's own sink.
+/// A reading the host wrote: kept host-side, then handed into the module's own sink. `room` is
+/// the most of it the host keeps, the module's own memory bound (`held_bound`): a longer one
+/// could never be handed in, so the bytes past it are not copied and `over` says so.
 struct Held {
+    std::uint64_t room;
     std::string bytes;
     bool written = false;
+    bool over = false;
+    explicit Held(const Box& reader) : room(held_bound(reader)) {}
 };
 
 void held_write(void* ctx, const std::uint8_t* data, std::size_t len) {
     auto* h = static_cast<Held*>(ctx);
     h->written = true;
+    if (h->over || len > h->room - h->bytes.size()) {
+        h->over = true;
+        return;
+    }
     h->bytes.append(reinterpret_cast<const char*>(data), len);
 }
 
@@ -677,6 +786,10 @@ wasm_trap_t* deliver_reading(Box& b, std::uint32_t by_ptr, const ZenSenseBy& by,
         const Held& one = held[h];
         if (!one.written) {
             continue;
+        }
+        if (one.over) {
+            return trap("a reading is larger than the module may hold (" +
+                        std::to_string(one.room) + " bytes)");
         }
         std::string why;
         const std::int32_t p = copy_in(
@@ -721,7 +834,7 @@ BOX_CB(zh_sense_observe) {
     if (!name_at(d.cx, d.b.memory, u32(args, 1), shape)) {
         return outside_name();
     }
-    Held held[2];
+    Held held[2] = {Held(d.b), Held(d.b)};
     ZenSenseBy by{};
     by.size = sizeof(ZenSenseBy); // the host fills it whole; the module's own size is read after
     const ZenStatus st = d.b.host->sense_observe(d.b.host->ctx, u64(args, 0), shape.c_str(),
@@ -745,7 +858,7 @@ BOX_CB(zh_sense_observe_role) {
         !name_at(d.cx, d.b.memory, u32(args, 1), shape)) {
         return outside_name();
     }
-    Held held[2];
+    Held held[2] = {Held(d.b), Held(d.b)};
     ZenSenseBy by{};
     by.size = sizeof(ZenSenseBy); // the host fills it whole; the module's own size is read after
     const ZenStatus st = d.b.host->sense_observe_role(
@@ -759,7 +872,9 @@ BOX_CB(zh_sense_observe_role) {
 
 /// A call (MSG-14): the answer (0) and the words (1) are written back into the module's own sinks
 /// through `zw_sink_deliver` while the import is on the stack, as a reading is. No door, outside a
-/// delivery or in a function's store, is `NotOffered`.
+/// delivery or in a function's store, is `NotOffered`. A boxed function runs on what this entry
+/// has left of its steps and its time (`Lent`), so an entry and the functions it calls together
+/// cost the host one entry.
 BOX_CB(zh_call) {
     BOX_UNUSED;
     Door d(caller);
@@ -776,11 +891,17 @@ BOX_CB(zh_call) {
     if (!d.bytes(u32(args, 1), u32(args, 2), &p)) {
         return outside_bytes();
     }
-    Held held[2];
-    const ZenStatus st = d.b.host->call(d.b.host->ctx, role.c_str(), p, u32(args, 2),
-                                        output.c_str(), u32(args, 4),
-                                        ZenByteSink{&held[0], &held_write},
-                                        ZenByteSink{&held[1], &held_write});
+    Held held[2] = {Held(d.b), Held(d.b)};
+    Lent lent{0, d.b.deadline};
+    (void)wasmtime_context_get_fuel(d.cx, &lent.steps);
+    ZenStatus st = ZEN_ERR;
+    {
+        const Lending lending(lent);
+        st = d.b.host->call(d.b.host->ctx, role.c_str(), p, u32(args, 2), output.c_str(),
+                            u32(args, 4), ZenByteSink{&held[0], &held_write},
+                            ZenByteSink{&held[1], &held_write});
+    }
+    (void)wasmtime_context_set_fuel(d.cx, lent.steps);
     if (wasm_trap_t* t = deliver_reading(d.b, 0, ZenSenseBy{}, held)) {
         return t;
     }
@@ -947,6 +1068,26 @@ wasm_valtype_vec_t types(const char* spelled) {
     return out;
 }
 
+/// Every import is called through here, with its `Import` as `env`. An import is the host's
+/// work, which no step counts, so this is where an entry's time is read: past its deadline the
+/// instance traps before the door does anything. And no C++ exception leaves a door, since
+/// the frames under it are the runtime's, which none may cross.
+wasm_trap_t* at_door(void* env, wasmtime_caller_t* caller, const wasmtime_val_t* args,
+                     std::size_t nargs, wasmtime_val_t* results, std::size_t nresults) {
+    if (Clock::now() > box_of(caller)->deadline) {
+        return trap("the module ran past one entry's time (" +
+                    std::to_string(kBoxEntryMilliseconds) + " ms)");
+    }
+    try {
+        return static_cast<const Import*>(env)->callback(nullptr, caller, args, nargs, results,
+                                                         nresults);
+    } catch (const std::exception& e) {
+        return trap("a door failed in the host: " + plain(e.what()));
+    } catch (...) {
+        return trap("a door failed in the host");
+    }
+}
+
 void define_imports(wasmtime_linker_t* linker, std::string& error) {
     for (const Import& im : kImports) {
         wasm_valtype_vec_t params = types(im.params);
@@ -954,7 +1095,7 @@ void define_imports(wasmtime_linker_t* linker, std::string& error) {
         wasm_functype_t* ft = wasm_functype_new(&params, &returns);
         if (wasmtime_error_t* e = wasmtime_linker_define_func(
                 linker, im.module, std::strlen(im.module), im.name, std::strlen(im.name), ft,
-                im.callback, nullptr, nullptr)) {
+                at_door, const_cast<Import*>(&im), nullptr)) {
             error = "the box could not define " + std::string(im.module) + "." + im.name + ": " +
                     error_text(e);
         }
@@ -971,9 +1112,123 @@ bool defined(std::string_view module, std::string_view name) {
     return false;
 }
 
-/// Every import of `module` the box does not define, by `module.name`, comma-separated.
-std::string undefined_imports(const wasmtime_module_t* module) {
-    std::string out;
+/// The imports of one module that a box never grants: the first `kBoxImportsNamed` by
+/// `module.name`, each name the module's own bytes and so said through `plain`, and all counted.
+struct Refused {
+    std::string named;
+    std::size_t count = 0;
+
+    void add(std::string_view module, std::string_view name, const char* note = "") {
+        if (count < kBoxImportsNamed) {
+            named += (count == 0 ? "" : ", ") + plain(module) + "." + plain(name) + note;
+        }
+        ++count;
+    }
+    /// The refusal, or nothing when every import is the box's.
+    std::string words() const {
+        if (count == 0) {
+            return {};
+        }
+        return "the module imports what a box never grants: " + named +
+               (count > kBoxImportsNamed
+                    ? " and " + std::to_string(count - kBoxImportsNamed) + " more"
+                    : "");
+    }
+};
+
+/// A module's bytes, read forward; reading past their end clears `ok` and reads zero.
+struct WasmBytes {
+    const std::uint8_t* at;
+    const std::uint8_t* end;
+    bool ok = true;
+
+    std::size_t left() const { return static_cast<std::size_t>(end - at); }
+    std::uint8_t byte() {
+        if (at == end) {
+            ok = false;
+            return 0;
+        }
+        return *at++;
+    }
+    /// An unsigned 32-bit number as WebAssembly writes it (LEB128), five bytes at most.
+    std::uint32_t number() {
+        std::uint32_t v = 0;
+        for (unsigned shift = 0; shift < 35; shift += 7) {
+            const std::uint8_t c = byte();
+            v |= static_cast<std::uint32_t>(c & 0x7f) << shift;
+            if (!ok || (c & 0x80) == 0) {
+                return v;
+            }
+        }
+        ok = false;
+        return 0;
+    }
+    std::string_view name() {
+        const std::uint32_t length = number();
+        if (!ok || length > left()) {
+            ok = false;
+            return {};
+        }
+        const std::string_view out(reinterpret_cast<const char*>(at), length);
+        at += length;
+        return out;
+    }
+};
+
+/// The imports `wasm` names that a box never grants, read from its import section before
+/// anything is compiled: a module importing one is refused at the cost of reading its bytes. A
+/// box's imports are all functions, so an import of any other kind is refused too, whatever its
+/// name. Bytes this cannot follow refuse nothing here; the compiler judges them, and
+/// `undefined_imports` judges what it compiled.
+Refused imports_refused_in(std::string_view wasm) {
+    static constexpr std::uint8_t kCoreModule[8] = {0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00};
+    constexpr std::uint8_t kImportSection = 2;
+    constexpr std::uint8_t kFunction = 0;
+    Refused refused;
+    if (wasm.size() < sizeof(kCoreModule) ||
+        std::memcmp(wasm.data(), kCoreModule, sizeof(kCoreModule)) != 0) {
+        return refused;
+    }
+    const auto* const first = reinterpret_cast<const std::uint8_t*>(wasm.data());
+    WasmBytes in{first + sizeof(kCoreModule), first + wasm.size()};
+    while (in.left() > 0) {
+        const std::uint8_t id = in.byte();
+        const std::uint32_t size = in.number();
+        if (!in.ok || size > in.left()) {
+            return refused;
+        }
+        if (id != kImportSection) {
+            in.at += size;
+            continue;
+        }
+        WasmBytes section{in.at, in.at + size};
+        const std::uint32_t imports = section.number();
+        for (std::uint32_t i = 0; i < imports; ++i) {
+            const std::string_view module = section.name();
+            const std::string_view name = section.name();
+            const std::uint8_t kind = section.byte();
+            if (!section.ok) {
+                break;
+            }
+            if (kind != kFunction) {
+                // The other kinds are spelled in ways this does not read, so it stops at the
+                // first: one is enough to refuse the module.
+                refused.add(module, name, " (not a function)");
+                break;
+            }
+            (void)section.number(); // the index of its type
+            if (!defined(module, name)) {
+                refused.add(module, name);
+            }
+        }
+        return refused; // a module has one import section
+    }
+    return refused;
+}
+
+/// Every import of the compiled `module` the box does not define.
+Refused undefined_imports(const wasmtime_module_t* module) {
+    Refused refused;
     wasm_importtype_vec_t imports;
     wasmtime_module_imports(module, &imports);
     for (std::size_t i = 0; i < imports.size; ++i) {
@@ -982,11 +1237,11 @@ std::string undefined_imports(const wasmtime_module_t* module) {
         const std::string_view mv(m->data, m->size);
         const std::string_view nv(n->data, n->size);
         if (!defined(mv, nv)) {
-            out += (out.empty() ? "" : ", ") + std::string(mv) + "." + std::string(nv);
+            refused.add(mv, nv);
         }
     }
     wasm_importtype_vec_delete(&imports);
-    return out;
+    return refused;
 }
 
 // ---- stores and instances -----------------------------------------------------------------------
@@ -1022,13 +1277,18 @@ bool export_func(Box& b, const char* name, wasmtime_func_t& out) {
 /// A fresh store and instance of the box's module, its static initialisation run; nothing of the
 /// weave is made yet. False with `why` when the module cannot be run as a weave; while `judging`,
 /// a module that says its version runs lacking other exports, and they are kept in `missing`.
-bool instantiate(Box& b, std::string& why, bool judging = false) {
+/// The module's start is an entry of its own, or runs on what `lent` holds.
+bool instantiate(Box& b, std::string& why, bool judging = false, const Lent* lent = nullptr) {
     Engine& en = engine();
     b.store = wasmtime_store_new(en.engine, &b, nullptr);
     b.cx = wasmtime_store_context(b.store);
     count(&BoxCounts::stores_opened);
     apply_limits(b);
-    refuel(b);
+    begin_entry(b);
+    if (lent != nullptr) {
+        (void)wasmtime_context_set_fuel(b.cx, lent->steps);
+        b.deadline = lent->deadline;
+    }
     wasm_trap_t* t = nullptr;
     if (wasmtime_error_t* err =
             wasmtime_linker_instantiate(en.linker, b.cx, b.module->get(), &b.instance, &t)) {
@@ -1096,7 +1356,7 @@ bool instantiate(Box& b, std::string& why, bool judging = false) {
 
 /// The ABI version the module's weave was built against, read through its own export.
 bool abi_version_of(Box& b, std::uint32_t& version, std::string& why) {
-    refuel(b);
+    begin_entry(b);
     wasmtime_val_t r;
     if (!call(b.cx, b.fn.abi_version, nullptr, 0, &r, 1, why)) {
         why = "the module trapped reporting its ABI version: " + why;
@@ -1108,7 +1368,7 @@ bool abi_version_of(Box& b, std::uint32_t& version, std::string& why) {
 
 /// The manifest version the module's weave writes, read through its own export.
 bool manifest_version_of(Box& b, std::uint32_t& version, std::string& why) {
-    refuel(b);
+    begin_entry(b);
     wasmtime_val_t r;
     if (!call(b.cx, b.fn.manifest_version, nullptr, 0, &r, 1, why)) {
         why = "the module trapped reporting its manifest version: " + why;
@@ -1125,7 +1385,7 @@ void str_write(void* ctx, const std::uint8_t* data, std::size_t len) {
 /// Run one of the slots that write bytes (describe, snapshot, policy) into `out`. False with
 /// `why` empty when the weave answered a failing status, non-empty when the module trapped.
 bool emit(Box& b, const wasmtime_func_t& f, std::string& out, std::string& why) {
-    refuel(b);
+    begin_entry(b);
     b.sink = ZenByteSink{&out, &str_write};
     wasmtime_val_t a[2] = {i32v(b.weave), i32v(0)};
     wasmtime_val_t r;
@@ -1136,7 +1396,7 @@ bool emit(Box& b, const wasmtime_func_t& f, std::string& out, std::string& why) 
 
 /// Make the weave in the box's instance; its refusal's words go to `refusal`.
 bool make_weave(Box& b, ZenByteSink refusal, std::string& why) {
-    refuel(b);
+    begin_entry(b);
     wasmtime_val_t r;
     bool ok = false;
     if (!b.made) {
@@ -1167,8 +1427,9 @@ bool make_weave(Box& b, ZenByteSink refusal, std::string& why) {
     return b.weave != 0; // zero: the weave refused its making, in its own words
 }
 
-/// The weave's own reload budget, read from its lifecycle policy through the gate. A policy the
-/// gate refuses leaves no budget: the first trap quarantines. A trap reading it sets `why`.
+/// The reload budget the weave's own lifecycle policy names, read through the gate; the box gives
+/// no more of it than `kBoxMaxReloads`. A policy the gate refuses leaves no budget: the first
+/// trap quarantines. A trap reading it sets `why`.
 std::int64_t max_reloads_of(Box& b, std::string& why) {
     std::string bytes;
     if (!emit(b, b.fn.policy, bytes, why)) {
@@ -1181,14 +1442,15 @@ std::int64_t max_reloads_of(Box& b, std::string& why) {
     return std::max<std::int64_t>(0, a.value().get("max_reloads")->as_int());
 }
 
-/// One line on the host's standard error, the box's only voice of its own.
+/// One line on the host's standard error, the box's only voice of its own. Whatever in it a
+/// module or the runtime chose went through `plain`, so the line is one line.
 void say(const std::string& line) { std::fputs(("[loom box] " + line + "\n").c_str(), stderr); }
 
 void flush_log(Box& b) {
     if (b.log.empty() && b.log_dropped == 0) {
         return;
     }
-    std::string line = "the module wrote: " + b.log;
+    std::string line = "the module wrote: " + plain(b.log);
     if (b.log_dropped != 0) {
         line += " [" + std::to_string(b.log_dropped) + " bytes dropped]";
     }
@@ -1214,11 +1476,11 @@ void recover(Box& b) {
     if (!instantiate(b, why) || !make_weave(b, ZenByteSink{&words, &str_write}, why)) {
         b.quarantined = true;
         drop_store(b);
-        say("a reload failed, quarantined: " + why + words);
+        say("a reload failed, quarantined: " + why + plain(words));
         return;
     }
     if (b.have_good) {
-        refuel(b);
+        begin_entry(b);
         const std::int32_t p = copy_in(
             b, reinterpret_cast<const std::uint8_t*>(b.last_good.data()), b.last_good.size(), why);
         wasmtime_val_t a[3] = {i32v(b.weave), i32v(p),
@@ -1270,7 +1532,7 @@ void box_slot_destroy(void* instance) {
     }
     if (live(*b)) {
         std::string why;
-        refuel(*b);
+        begin_entry(*b);
         wasmtime_val_t a = i32v(b->weave);
         (void)call(b->cx, b->fn.destroy, &a, 1, nullptr, 0, why);
     }
@@ -1311,7 +1573,7 @@ ZenStatus bytes_slot(Box& b, const wasmtime_func_t& f, const std::uint8_t* data,
     if (!live(b)) {
         return ZEN_ERR;
     }
-    refuel(b);
+    begin_entry(b);
     std::string why;
     const std::int32_t p = copy_in(b, data, len, why);
     if (p != 0) {
@@ -1370,7 +1632,7 @@ ZenStatus box_slot_handle(void* instance, const ZenDelivery* d, const uint8_t* p
     if (!live(*b)) {
         return ZEN_ERR;
     }
-    refuel(*b);
+    begin_entry(*b);
     std::string why;
     // The host's own delivery is this build's, so every field it names is there.
     const std::int32_t p = copy_in(*b, payload, len, why);
@@ -1452,13 +1714,23 @@ const ZenWeaveAbi kBoxAbi = {.abi_version     = ZEN_ABI_VERSION,
         // says the box can run one, and refuses if called.
         .provide = box_slot_provide};
 
+/// The module file's bytes. A file past `kBoxMaxModuleBytes` is refused as soon as that much of
+/// it is read, so the host never holds more of a file than a box opens.
 bool read_file(const std::string& path, std::string& bytes, std::string& error) {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
         error = "cannot read " + path;
         return false;
     }
-    bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    char piece[std::size_t{64} << 10];
+    while (in.read(piece, sizeof(piece)) || in.gcount() > 0) {
+        bytes.append(piece, static_cast<std::size_t>(in.gcount()));
+        if (bytes.size() > kBoxMaxModuleBytes) {
+            error = "the module is larger than a box opens (" +
+                    std::to_string(kBoxMaxModuleBytes) + " bytes): " + path;
+            return false;
+        }
+    }
     if (in.bad()) {
         error = "cannot read " + path;
         return false;
@@ -1484,6 +1756,11 @@ std::shared_ptr<BoxModule> box_open(const std::string& path, std::string& error)
     if (std::shared_ptr<BoxModule> found = find_kept(digest)) {
         return found; // judged whole when it was first opened, and unchanged since
     }
+    // Refused by name before anything is compiled: the compiler has not read the module.
+    error = imports_refused_in(bytes).words();
+    if (!error.empty()) {
+        return nullptr;
+    }
     wasmtime_module_t* compiled = nullptr;
     if (wasmtime_error_t* err =
             wasmtime_module_new(en.engine, reinterpret_cast<const std::uint8_t*>(bytes.data()),
@@ -1493,10 +1770,10 @@ std::shared_ptr<BoxModule> box_open(const std::string& path, std::string& error)
     }
     count(&BoxCounts::modules_compiled);
     auto module = std::make_shared<BoxModule>(compiled);
-    // Refused by name before anything is instantiated: no code of the module has run.
-    const std::string undefined = undefined_imports(compiled);
-    if (!undefined.empty()) {
-        error = "the module imports what a box never grants: " + undefined;
+    // Judged again on what the compiler read, which is what would run: refused before anything
+    // is instantiated, so no code of the module has run.
+    error = undefined_imports(compiled).words();
+    if (!error.empty()) {
         return nullptr;
     }
     // One throwaway instance, for the versions its weave was built against: refused before any
@@ -1558,7 +1835,7 @@ ZenStatus box_describe_creation(const std::shared_ptr<BoxModule>& module, ZenByt
         if (!probe.fn.creation) {
             st = ZEN_OK; // a module built before the creation value is made with none
         } else {
-            refuel(probe);
+            begin_entry(probe);
             probe.sink = sink;
             wasmtime_val_t a = i32v(0);
             wasmtime_val_t r;
@@ -1575,18 +1852,20 @@ ZenStatus box_describe_creation(const std::shared_ptr<BoxModule>& module, ZenByt
 ZenStatus box_provide(const std::shared_ptr<BoxModule>& module, const std::uint8_t* argument,
                       std::size_t len, ZenByteSink answer, ZenByteSink words) {
     // A store of its own, with no delivery's doors (`host` stays null) and no weave made in it.
+    // Its whole life is one entry: the module's start, the argument's copy and the function run
+    // on one allowance, which is the calling entry's own when a boxed weave's entry calls.
+    Lent* const lent = lent_now;
     Box fn;
     fn.module = module;
     std::string why;
     ZenStatus st = ZEN_ERR;
-    if (!instantiate(fn, why)) {
+    if (!instantiate(fn, why, /*judging=*/false, lent)) {
         why = "the function's store could not be made: " + why;
     } else if (!fn.fn.provides) {
         why = "the module exports no provide door";
     } else {
         const std::int32_t p = copy_in(fn, argument, len, why);
         if (p != 0) {
-            refuel(fn);
             fn.sink = answer;
             fn.words = words;
             wasmtime_val_t a[4] = {i32v(p), i32v(static_cast<std::int32_t>(len)), i32v(0),
@@ -1601,6 +1880,10 @@ ZenStatus box_provide(const std::shared_ptr<BoxModule>& module, const std::uint8
             fn.sink = ZenByteSink{};
             fn.words = ZenByteSink{};
         }
+    }
+    if (lent != nullptr) {
+        lent->steps = 0; // what the function left, and nothing if the store cannot say
+        (void)wasmtime_context_get_fuel(fn.cx, &lent->steps);
     }
     drop_store(fn);
     if (!why.empty() && words.write != nullptr) {
@@ -1626,7 +1909,9 @@ void* box_make(const std::shared_ptr<BoxModule>& module, ZenByteSink refusal,
     }
     made = made && make_weave(*b, ZenByteSink{&words, &str_write}, why);
     if (made) {
-        b->max_reloads = max_reloads_of(*b, why);
+        const std::int64_t named = max_reloads_of(*b, why);
+        b->reloads_capped = named > kBoxMaxReloads;
+        b->max_reloads = std::min(named, kBoxMaxReloads);
         if (!why.empty()) {
             why = "the module trapped saying its lifecycle policy: " + why;
             made = false;
@@ -1725,11 +2010,14 @@ std::string box_containment(const void* instance) {
                                 : " (the grant's).");
     }
     s += " steps<=" + std::to_string(kBoxStepsPerEntry) + " an entry from the host.";
+    s += " time<=" + std::to_string(kBoxEntryMilliseconds) +
+         "ms an entry, read at each import and not between them.";
     s += " reach: no filesystem, no network, no clock, no process; every import outside the "
          "host's doors is refused at open.";
     if (!b->quarantined) {
         s += " reloads after a trap: " + std::to_string(b->reloads) + " of " +
-             std::to_string(b->max_reloads) + " spent.";
+             std::to_string(b->max_reloads) + " spent";
+        s += b->reloads_capped ? " (a box's most: its weave's policy names more)." : ".";
     }
     s += " honest scope: escape-tier for memory and reach, bounded by the runtime's correctness; "
          "abuse-tier for time; nothing for side channels.";

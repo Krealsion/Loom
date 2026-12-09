@@ -583,16 +583,52 @@ it costs, and the walk stops at the bound. An in-process `Value` may still be
 
 What the kernel's WebAssembly backend holds a module to
 ([kernel](kernel.md#a-weave-built-as-a-webassembly-module)), each value owned by
-`src/kernel/wasm_box.hpp`; `Kernel::containment(name)` says the memory and steps one boxed
-instance is held to ([the box](capabilities.md#the-box-a-weave-built-as-a-webassembly-module)).
+`src/kernel/wasm_box.hpp`; `Kernel::containment(name)` says the memory, the steps, the time and
+the reloads one boxed instance is held to
+([the box](capabilities.md#the-box-a-weave-built-as-a-webassembly-module)).
+
+An **entry** is one run of the module that the host starts, and what the first three rows are
+each counted over. A delivery is two entries: the handling, and the state the weave says after it. A
+reload after a trap is three more: the module's start, the weave's making and its revival. A
+function a boxed weave provides is one entry for its whole run, its module's start included; when
+a boxed weave's entry calls it, it has no entry of its own and runs on what that entry has left,
+so an entry and every function it calls cost the host one entry together.
 
 | Bound | Value | Scope | Overflow behavior |
 |---|---|---|---|
-| `kBoxStepsPerEntry` | <!-- value kBoxStepsPerEntry grouped -->200,000,000<!-- /value --> steps | one entry from the host into the module (Wasmtime's fuel), refilled at each | the instance traps: a delivery ends `HandlerFailed`, and the box revives a fresh instance from its last good state or quarantines it |
-| `kBoxDefaultMemoryBytes` | <!-- value kBoxDefaultMemoryBytes MiB -->64<!-- /value --> MiB | the module's linear memory when its grant names none; `ResourceLimits::memory_bytes` names another, and `unlimited_memory` lifts it to wasm32's own 4 GiB | the module's allocation fails inside it (`bad_alloc` in C++), and the module goes on |
-| `kBoxLogBytes` | <!-- value kBoxLogBytes -->4096<!-- /value --> bytes | what the module writes to its standard output and error in one entry, said as one line on the host's standard error | the rest is counted, and the line says how many bytes were dropped |
+| `kBoxStepsPerEntry` | <!-- value kBoxStepsPerEntry grouped -->200,000,000<!-- /value --> steps | the module's own instructions in one entry (Wasmtime's fuel), refilled at each. An import is the host's work and costs the module one step however long it takes | the instance traps: a delivery ends `HandlerFailed`, and the box revives a fresh instance from its last good state or quarantines it |
+| `kBoxEntryMilliseconds` | <!-- value kBoxEntryMilliseconds -->2000<!-- /value --> ms | one entry on the host's steady clock, read at every import the module calls and nowhere between them | the instance traps at the next import it calls, as for its steps. A module that calls no import is ended by its steps alone |
+| the box's memory bound: `kBoxDefaultMemoryBytes`, the grant's, or wasm32's own when lifted | as the next row | what the host holds of one entry's writes to its sinks, all together (a state, a description, a making's words, a function's answer and words), and of one reading or one call's answer kept for the module. A module holds each of these inside its own memory before it writes it, so a weave that writes each value once stays under the bound | a write past it traps the instance before a byte is copied; a reading past it is not kept, and traps the entry that asked for it |
+| `kBoxDefaultMemoryBytes` | <!-- value kBoxDefaultMemoryBytes MiB -->64<!-- /value --> MiB | the module's linear memory when its grant names none; `ResourceLimits::memory_bytes` names another, and `unlimited_memory` lifts it to wasm32's own 4 GiB. A provided function's store has this much, whatever its weave's grant | the module's allocation fails inside it (`bad_alloc` in C++), and the module goes on |
+| `kBoxLogBytes` | <!-- value kBoxLogBytes -->4096<!-- /value --> bytes | what the module writes to its standard output and error in one entry, said as one line on the host's standard error; and the most the box repeats of the runtime's words for one error or trap, or of one name in a refused import. Each is the module's to choose, so every byte outside printable ASCII is spelled out (`\n`, `\xNN`) and a backslash doubled | the rest is counted, and the line says how many bytes were dropped |
 | `kBoxMaxNameBytes` | <!-- value kBoxMaxNameBytes -->4096<!-- /value --> bytes | one role or shape name the module hands a door, its terminator excluded | the instance traps, as for a span outside its memory |
+| `kBoxMaxReloads` | <!-- value kBoxMaxReloads -->16<!-- /value --> | the reloads a box gives one instance after its traps, whatever larger budget its weave's own `LifecyclePolicy::max_reloads` names. They are spent and never given back | the next trap quarantines the instance; `Kernel::containment` says when the policy named more |
+| `kBoxMaxModuleBytes` | <!-- value kBoxMaxModuleBytes MiB -->64<!-- /value --> MiB | the module file a box opens, judged while it is read and before anything is compiled | the open is refused, naming the bound; the host stopped reading there |
+| `kBoxImportsNamed` | <!-- value kBoxImportsNamed -->8<!-- /value --> | the imports one refusal names, of those a box never grants | the rest are counted in the refusal |
 | `kBoxModulesKept` | <!-- value kBoxModulesKept -->8<!-- /value --> | compiled modules kept after their last image closed, most recently opened first | the least recently opened is let go; opening it again compiles it again |
+
+**What a box does not bound.** Each is a way a module can still cost its host, and where the
+bound that would close it belongs:
+
+- **Time between imports.** Steps count instructions, and an instruction's time is the
+  runtime's: one entry's steps took 0.02 s as arithmetic in a loop, 0.07 s as an empty loop,
+  1.3 s growing its memory by nothing, 2.7 s filling no bytes, and 6.7 s throwing an exception
+  and catching it (measured once, on x86-64 Linux with the pinned Wasmtime, each as a loop of
+  that one instruction). So a module that calls no import is ended by its steps in seconds, not
+  in `kBoxEntryMilliseconds`. A clock that ends a module between imports needs the runtime's
+  epoch counter and a thread to advance it, and the kernel starts no thread.
+- **The import in progress.** The clock is read before an import runs, never during it: an
+  import that has begun finishes. The host's work at a door has that door's own bounds, where
+  this page gives them, and a native function a module calls is not bounded in time at all
+  ([calls](messaging.md#calls-a-function-of-its-argument-alone)). Its time is the entry's all
+  the same: an entry whose import ran long is ended at the next import it calls.
+- **Compiling.** A module is compiled whole when it is first opened, in time and memory that
+  grow with its size, and nothing ends a compile: `kBoxMaxModuleBytes` is its only bound. The
+  imports are read from the file's bytes first, so a module importing what a box never grants
+  costs no compile; one that imports nothing else is compiled before its version is read.
+- **What the kernel keeps of an entry.** The box holds one entry's bytes to its memory bound;
+  the kernel then holds what it was handed, a state or a function's answer, for as long as it
+  needs it, under the bounds of whoever it gives it to.
 
 ## Isolation resource defaults (computed, no knob)
 

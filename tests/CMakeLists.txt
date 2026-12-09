@@ -127,7 +127,8 @@ set(LOOM_WASM_MODULES "" CACHE PATH
 set(zen_box_module_names
     box_probe box_probe_path_open box_probe_env box_stale_abi box_counter box_counter_reaching
     box_defers box_senses box_role_worker box_dispatch box_joint box_versioned_v1
-    box_versioned_v2 box_addressed box_made box_ask box_ask_deaf box_turn box_call)
+    box_versioned_v2 box_addressed box_made box_ask box_ask_deaf box_turn box_call box_hostile
+    box_hostile_making)
 set(zen_box_modules "")
 if(LOOM_WASI_SDK)
     set(zen_box_modules "${CMAKE_BINARY_DIR}/wasm")
@@ -170,13 +171,17 @@ if(LOOM_WASI_SDK)
                     SOURCES weavelib/turn_probe.cpp)
     loom_wasm_weave(zen_box_call_wasm OUTPUT "${zen_box_modules}/box_call.wasm"
                     SOURCES weavelib/call_probe.cpp)
+    loom_wasm_weave(zen_box_hostile_wasm OUTPUT "${zen_box_modules}/box_hostile.wasm"
+                    SOURCES weavelib/box_hostile.cpp)
+    loom_wasm_weave(zen_box_hostile_making_wasm OUTPUT "${zen_box_modules}/box_hostile_making.wasm"
+                    SOURCES weavelib/box_hostile.cpp DEFINITIONS BOX_HOSTILE_FLOODS_ITS_MAKING)
     add_custom_target(loom-wasm-modules DEPENDS
         zen_box_probe_wasm zen_box_probe_path_open_wasm zen_box_probe_env_wasm
         zen_box_stale_abi_wasm zen_box_counter_wasm zen_box_counter_reaching_wasm
         zen_box_defers_wasm zen_box_senses_wasm zen_box_role_worker_wasm zen_box_dispatch_wasm
         zen_box_joint_wasm zen_box_versioned_v1_wasm zen_box_versioned_v2_wasm
         zen_box_addressed_wasm zen_box_made_wasm zen_box_ask_wasm zen_box_ask_deaf_wasm
-        zen_box_turn_wasm zen_box_call_wasm)
+        zen_box_turn_wasm zen_box_call_wasm zen_box_hostile_wasm zen_box_hostile_making_wasm)
 elseif(LOOM_WASM_MODULES)
     set(zen_box_modules "${LOOM_WASM_MODULES}")
 endif()
@@ -196,8 +201,8 @@ if(LOOM_ENABLE_WASM AND TARGET zen-kernel)
     else()
         add_dependencies(zen-tests loom-wasm-modules)
     endif()
-    target_sources(zen-tests PRIVATE test_box.cpp test_box_bounds.cpp)
-    list(APPEND ZEN_TEST_SOURCES_DIRECT test_box.cpp test_box_bounds.cpp)
+    target_sources(zen-tests PRIVATE test_box.cpp test_box_bounds.cpp test_box_hostile.cpp)
+    list(APPEND ZEN_TEST_SOURCES_DIRECT test_box.cpp test_box_bounds.cpp test_box_hostile.cpp)
     # The bounds cases read each bound from its owner, the backend's own header.
     target_include_directories(zen-tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
     list(APPEND ZEN_POPULATION_GATES box)
@@ -227,6 +232,8 @@ if(LOOM_ENABLE_WASM AND TARGET zen-kernel)
         "ZEN_BOX_ASK_PROBE_DEAF=\"${zen_box_modules}/box_ask_deaf.wasm\""
         "ZEN_BOX_TURN_PROBE=\"${zen_box_modules}/box_turn.wasm\""
         "ZEN_BOX_CALL_PROBE=\"${zen_box_modules}/box_call.wasm\""
+        "ZEN_BOX_HOSTILE=\"${zen_box_modules}/box_hostile.wasm\""
+        "ZEN_BOX_HOSTILE_MAKING=\"${zen_box_modules}/box_hostile_making.wasm\""
         "ZEN_SO_BOX_COUNTER=\"$<TARGET_FILE:zen_box_counter>\"")
     loom_wasm_runtime_beside(zen-tests)
     # The demo, and its run as a CTest entry: one live weave reloaded into its module and back

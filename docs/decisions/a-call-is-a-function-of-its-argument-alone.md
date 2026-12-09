@@ -63,7 +63,7 @@ table it kept from an earlier delivery reaches nothing.
 - A provider replaced between two calls answers the second with its successor's code; nothing is
   held between calls.
 - A native function's time is not bounded, as a native handler's is not; a boxed one's is its
-  entry's steps.
+  entry's steps and time, and its caller's entry's when a boxed weave calls it.
 - The bus keeps the subject in a unit it consults (`zen/switchboard/calls.hpp`), and its own file
   and class do not grow for it.
 - History keeps no record of a call: the tap tells it, and the caller's delivery is recorded as it
