@@ -500,6 +500,63 @@ TEST_CASE("a reload whose private copy cannot be written is refused by name, the
     CHECK(entries_in(at.parent_path()) == 1);
     fs::remove_all(at.parent_path());
 }
+
+TEST_CASE("a library the host itself holds open is shared by a load from its path, uncopied") {
+    // A host may open a weave's library itself, beside the kernel, and count on both opens
+    // naming one image. The library is named at the file system's limit, where no copy can be
+    // written: a load that succeeds there took the image the host holds.
+    namespace fs = std::filesystem;
+    const fs::path extension = fs::path(ZEN_SO_WEAVE).extension();
+    const fs::path at =
+        built_in("held-by-the-host", std::string(250 - extension.string().size(), 'w') +
+                                         extension.string());
+    void* const own = ::dlopen(at.c_str(), RTLD_NOW | RTLD_LOCAL);
+    REQUIRE(own != nullptr);
+    {
+        Switchboard bus;
+        Kernel kernel(bus, sbfx::fixture_admission());
+        Registered recorder = register_probe(bus, {pong_schema()});
+        const LoadResult lr = kernel.load("t", at.string());
+        REQUIRE_MESSAGE(lr.ok, lr.error);
+        const ReloadResult rr = kernel.reload_from("t", at.string());
+        REQUIRE_MESSAGE(rr.ok, rr.error);
+        CHECK(rr.reloaded);
+        bus.send(lr.id, Message(ping(9), WeaveId{}, recorder.id));
+        bus.drain_until_idle();
+        REQUIRE_FALSE(recorder.weave->handled_values.empty());
+        CHECK(recorder.weave->handled_values.back() == 9);
+    }
+    ::dlclose(own);
+    fs::remove_all(at.parent_path());
+}
+
+TEST_CASE("a host's own share of a library never makes its rebuild reload as the old build") {
+    // The host's share keeps the first build loaded under the path after the kernel has closed
+    // its own. Each later rebuild must still be told from it: a kernel that forgot the image at
+    // its own last close would take it for the next file written there.
+    const std::filesystem::path at = built_in("rebuilt-under-a-host-share");
+    Switchboard bus;
+    Kernel kernel(bus, sbfx::fixture_admission());
+    Registered recorder = register_probe(bus, {pong_schema()});
+    const LoadResult lr = kernel.load("t", at.string());
+    REQUIRE_MESSAGE(lr.ok, lr.error);
+    void* const own = ::dlopen(at.c_str(), RTLD_NOW | RTLD_LOCAL);
+    REQUIRE(own != nullptr);
+
+    for (int round = 0; round < 3; ++round) {
+        CAPTURE(round);
+        rebuild_at(at, ZEN_SO_PONG_OFFSET);
+        const ReloadResult rr = kernel.reload_from("t", at.string());
+        REQUIRE_MESSAGE(rr.ok, rr.error);
+        CHECK(rr.reloaded);
+        bus.send(lr.id, Message(ping(9), WeaveId{}, recorder.id));
+        bus.drain_until_idle();
+        REQUIRE_FALSE(recorder.weave->handled_values.empty());
+        CHECK(recorder.weave->handled_values.back() == 1009);
+        CHECK(entries_in(at.parent_path()) == 1);
+    }
+    ::dlclose(own);
+}
 #else
 TEST_CASE("on Windows a rebuild at the path a weave was loaded from is refused by name") {
     // Windows hands back the module it holds under a path, and a copy to open the rebuild from

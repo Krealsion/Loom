@@ -64,15 +64,18 @@ std::optional<FileSeen> file_at(const std::string& path) {
 #endif
 }
 
-/// An image opened by its own path: the file seen there just before, and how many times the
-/// image has been handed out and not yet closed.
+/// An image opened by its own path: the path, the file seen there just before, and how many
+/// times the image has been handed out and not yet closed.
 struct Opened {
+    std::string path;
     FileSeen file;
     std::size_t times = 0;
 };
 
-/// Every image opened by its own path and still open, process-wide and single-threaded like the
-/// kernel it serves. An image opened from a private copy is not among them, since no path names
+/// Every image opened by its own path that the loader still holds, process-wide and
+/// single-threaded like the kernel it serves. An image all of whose opens here are closed stays
+/// while the host's own share keeps it loaded: the file it came from is still the one recorded,
+/// whoever holds it. An image opened from a private copy is not among them, since no path names
 /// the file it came from.
 std::map<void*, Opened>& opened() {
     static std::map<void*, Opened> images;
@@ -172,6 +175,21 @@ std::string private_copy(const std::string& path, std::string& why) {
     return copy;
 }
 
+/// What is recorded of `held`, the image the loader holds under a path, or nothing. A record
+/// with no open of its own left is believed only while its own path still names this image: the
+/// host's share may have closed since, and the loader gives a later image the same address.
+Opened* recorded(void* held) {
+    const auto known = opened().find(held);
+    if (known == opened().end()) {
+        return nullptr;
+    }
+    if (known->second.times == 0 && held_under(known->second.path) != held) {
+        opened().erase(known);
+        return nullptr;
+    }
+    return &known->second;
+}
+
 std::string loader_words() {
     const char* words = ::dlerror();
     return (words != nullptr) ? words : "dlopen failed";
@@ -213,15 +231,21 @@ void* open_from_copy(const std::string& path, std::string& error) {
 } // namespace
 
 void* posix_open_library(const std::string& path, std::string& error) {
+    const bool names_a_file = path.find('/') != std::string::npos;
     std::optional<FileSeen> now;
-    if (path.find('/') != std::string::npos) {
+    void* held = nullptr;
+    Opened* known = nullptr;
+    if (names_a_file) {
         now = file_at(path);
-        if (void* held = held_under(path)) {
-            // The held image stands for the path only while the file there is known to be the
-            // one it was opened from. Nothing there, a file written since, and an image this
-            // loader did not open by a path all leave that unknown.
-            const auto known = opened().find(held);
-            if (!now || known == opened().end() || !(known->second.file == *now)) {
+        held = held_under(path);
+        if (held != nullptr) {
+            // An image opened here stands for the path only while the file there is the one seen
+            // at its open. An image with no record is the host's own, linked or opened by the
+            // host itself: it is shared as the loader shares it, since the host counts on one
+            // image for the path, and it is recorded below as opened here from the file there
+            // now.
+            known = recorded(held);
+            if (!now || (known != nullptr && !(known->file == *now))) {
                 return open_from_copy(path, error);
             }
         }
@@ -232,21 +256,36 @@ void* posix_open_library(const std::string& path, std::string& error) {
         error = loader_words();
         return nullptr;
     }
-    const auto known = opened().find(image);
-    if (known != opened().end()) {
-        ++known->second.times;
+    if (known != nullptr && image == held) {
+        ++known->times;
+    } else if (!names_a_file) {
+        // A bare name the loader resolved to an image opened here by its path is one more open
+        // of that image. Any other image a bare name reaches is not recorded: no path names its
+        // file.
+        const auto same = opened().find(image);
+        if (same != opened().end() && same->second.times > 0) {
+            ++same->second.times;
+        }
     } else if (now) {
-        opened().emplace(image, Opened{*now, 1});
+        // Loaded just now from the file there, or the host's own image taken for its path.
+        // Whatever was recorded at this address was of an image since gone.
+        opened().insert_or_assign(image, Opened{path, *now, 1});
+    } else {
+        opened().erase(image);
     }
     return image;
 }
 
 void posix_close_library(void* image) {
     const auto known = opened().find(image);
-    if (known != opened().end() && --known->second.times == 0) {
+    const bool last = known != opened().end() && known->second.times > 0 &&
+                      --known->second.times == 0;
+    ::dlclose(image);
+    // The record goes with the image. Where the host's own share keeps the image loaded, the
+    // record stays, so a file written at its path since is still told from the one it came from.
+    if (last && held_under(known->second.path) != image) {
         opened().erase(known);
     }
-    ::dlclose(image);
 }
 
 } // namespace loom::detail

@@ -61,17 +61,24 @@ not reload into, or from, one built against these, and is replaced instead.
 platform's loader keeps one image for a path: asked for a path it already holds, it hands that
 image back, whatever file is there since. A weave rebuilt where it was built and reloaded from
 there would be the old code again under a reload that says it took the new, so the kernel never
-takes a held image for a file it cannot vouch for.
+takes an image it opened for a file written at its path since.
 
-On POSIX, a path the loader holds is opened by its name only while the file there is known to be
-the one that image was opened from: the kernel opened the image by that path, and the file's
-device, number, size and times are the ones it saw then. Any other file there (a linker's new
-output, a copy written over the old one) is opened from **a private copy**. The copy is written
-beside the library, where the libraries the weave names relative to itself still resolve, under
-a name that opens with a dot, created new and readable by its owner alone. It is removed as soon
-as the image is mapped, so nothing is left beside the library, and an image opened this way has
-no file of its own after that: a tool that reads an image's symbols from its file is given the
-library at the path instead.
+On POSIX, an image the kernel opened by a path stands for that path only while the file there is
+the one seen at its open: the same device, number, size and times. Any other file there (a
+linker's new output, a copy written over the old one) is opened from **a private copy**. The
+copy is written beside the library, where the libraries the weave names relative to itself still
+resolve, under a name that opens with a dot, created new and readable by its owner alone. It is
+removed as soon as the image is mapped, so nothing is left beside the library, and an image
+opened this way has no file of its own after that: a tool that reads an image's symbols from its
+file is given the library at the path instead.
+
+An image the process holds by other means, a library the host linked or opened itself, is the
+host's own. A load from its path shares that image, as the loader does and as a host that opens
+a weave's library beside the kernel counts on, and from that load on it counts as opened by the
+kernel from the file there at that moment. An image opened from a private copy is shared with
+no one: the path goes on naming the build the host holds, and names the file there once that
+build is closed. A host that must share one image with the kernel across a rebuild reloads the
+rebuild from a path the loader does not hold.
 
 Where the copy cannot be made, as in a folder the host cannot write, the open is refused after
 `open failed: `, naming the library, the file that failed and the system's reason, and a copy
