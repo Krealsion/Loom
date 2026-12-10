@@ -26,6 +26,8 @@
 
 #include <windows.h>
 #else
+#include "posix_loader.hpp"
+
 #include <dlfcn.h>
 #endif
 
@@ -47,21 +49,15 @@ KernelLifetimeCounts& ledger() noexcept {
 
 // ---- platform loader ------------------------------------------------------
 
+// Each platform's loader file says how a weave is opened there and what a refusal says. Both
+// answer for the file at the path as it is now, never for an image the platform still holds
+// under that path from a file since replaced.
 void* lib_open(const std::string& path, std::string& error) {
 #if defined(_WIN32)
-    // The Windows backend (see Kernel::containment_note): where a weave's libraries are looked
-    // for, and the words of a refusal, are windows_loader.cpp's.
+    // The Windows backend (see Kernel::containment_note).
     return detail::windows_open_library(path, error);
 #else
-    ::dlerror();
-    // RTLD_LOCAL keeps the library's symbols (including its own copy of loom)
-    // out of the global namespace, so the host and the library never interpose.
-    void* h = ::dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
-    if (h == nullptr) {
-        const char* e = ::dlerror();
-        error = (e != nullptr) ? e : "dlopen failed";
-    }
-    return h;
+    return detail::posix_open_library(path, error);
 #endif
 }
 
@@ -91,7 +87,7 @@ void lib_close(void* handle) {
 #if defined(_WIN32)
     ::FreeLibrary(static_cast<HMODULE>(handle));
 #else
-    ::dlclose(handle);
+    detail::posix_close_library(handle);
 #endif
 }
 

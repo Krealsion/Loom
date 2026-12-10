@@ -2,14 +2,22 @@
 // Copyright (c) 2026 Joshua DeMoss
 
 // The Windows kernel's loader: how a weave is opened, and what a refusal says. The explanation is
-// worked out only after Windows has refused the load, from the files that load looked at; nothing
-// is read before a load, and nothing after one that succeeds.
+// worked out only after Windows has refused the load, from the files that load looked at. Before a
+// load one thing is asked, and only of a path Windows already holds a module under: whether the
+// file there is the one that module was mapped from. No file's bytes are read for it, and nothing
+// is read after a load that succeeds.
 
 #include "windows_loader.hpp"
 
 #if defined(_WIN32)
 
+// The mapped-file question is asked of kernel32, which has answered it since Windows 7, so the
+// kernel links no library for it.
+#define PSAPI_VERSION 2
+
 #include <windows.h>
+
+#include <psapi.h>
 
 #include <climits>
 #include <cstddef>
@@ -347,6 +355,58 @@ std::string not_a_library(const std::wstring& full, const std::string& shown) {
            machine_name(kThisMachine);
 }
 
+/// Which file a name reaches: its volume and its index there, which the file keeps under every
+/// name it is given.
+struct FileIndex {
+    DWORD volume = 0;
+    DWORD high = 0;
+    DWORD low = 0;
+    bool operator==(const FileIndex&) const = default;
+};
+
+/// The file at `path`, asked without reading it; false when nothing there can be asked.
+bool file_index(const std::wstring& path, FileIndex& index) {
+    const HANDLE f =
+        ::CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    const BOOL ok = ::GetFileInformationByHandle(f, &info);
+    ::CloseHandle(f);
+    if (!ok) {
+        return false;
+    }
+    index = FileIndex{info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow};
+    return true;
+}
+
+/// Whether Windows holds a module under `full` that was mapped from another file than the one
+/// there now. Windows hands a held module back for its path whatever is at the path since, and
+/// refuses to delete or write a file a module is mapped from, so the file can only have been
+/// moved aside, under a name Windows still tells. Where it does not tell which file a module was
+/// mapped from, the module stands for its path.
+bool holds_another_file(const std::wstring& full) {
+    HMODULE held = nullptr;
+    if (!::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, full.c_str(), &held) ||
+        held == nullptr) {
+        return false;
+    }
+    // The mapped file's name is a device path, reached from Win32 under the global root.
+    const std::wstring root = L"\\\\?\\GLOBALROOT";
+    std::wstring mapped(32768, L'\0');
+    const DWORD n = ::GetMappedFileNameW(::GetCurrentProcess(), held, mapped.data(),
+                                         static_cast<DWORD>(mapped.size()));
+    if (n == 0 || n >= mapped.size()) {
+        return false;
+    }
+    mapped.resize(n);
+    FileIndex from;
+    FileIndex there;
+    return !(file_index(root + mapped, from) && file_index(full, there) && from == there);
+}
+
 std::string refusal(const std::wstring& given, const std::wstring& full, DWORD code) {
     const std::string shown = utf8(given);
     const std::string number = "Windows error " + std::to_string(code);
@@ -406,6 +466,12 @@ void* windows_open_library(const std::string& path, std::string& error) {
         const DWORD code = ::GetLastError();
         error = "'" + utf8(given) + "' is not a path Windows can complete (Windows error " +
                 std::to_string(code) + ")";
+        return nullptr;
+    }
+    if (holds_another_file(full)) {
+        error = "'" + utf8(given) + "' is still loaded as the file first opened there, and Windows "
+                "hands that image back for the path whatever file is there now: load the file "
+                "there now from another path";
         return nullptr;
     }
     const HMODULE module = ::LoadLibraryExW(full.c_str(), nullptr, kSearch);

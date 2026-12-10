@@ -55,6 +55,34 @@ doors are part of every woven weave's accept-set, so an image built against
 headers with another set of them carries another accepted contract: it does
 not reload into, or from, one built against these, and is replaced instead.
 
+### The file a path names
+
+`load`, `load_candidate` and `reload_from` open **the file at the path as it is now**. The
+platform's loader keeps one image for a path: asked for a path it already holds, it hands that
+image back, whatever file is there since. A weave rebuilt where it was built and reloaded from
+there would be the old code again under a reload that says it took the new, so the kernel never
+takes a held image for a file it cannot vouch for.
+
+On POSIX, a path the loader holds is opened by its name only while the file there is known to be
+the one that image was opened from: the kernel opened the image by that path, and the file's
+device, number, size and times are the ones it saw then. Any other file there (a linker's new
+output, a copy written over the old one) is opened from **a private copy**. The copy is written
+beside the library, where the libraries the weave names relative to itself still resolve, under
+a name that opens with a dot, created new and readable by its owner alone. It is removed as soon
+as the image is mapped, so nothing is left beside the library, and an image opened this way has
+no file of its own after that: a tool that reads an image's symbols from its file is given the
+library at the path instead.
+
+Where the copy cannot be made, as in a folder the host cannot write, the open is refused after
+`open failed: `, naming the library, the file that failed and the system's reason, and a copy
+that cannot be removed is refused the same way. A refused reload leaves the incumbent as it
+was. A name with no folder in it names no file, and the loader searches for it as it always
+has.
+
+On Windows there is no private copy, since a copy loaded in the library's place could not be
+removed while it is loaded. A path whose held module was mapped from another file than the one
+there now is refused instead ([opening a weave on Windows](#opening-a-weave-on-windows)).
+
 ## Role truth
 
 `roles_of` / `query_role` / `weave_id` derive from the Switchboard's live
@@ -134,7 +162,17 @@ file is at the path; which library the weave needs is in none of those folders, 
 which of its own libraries when it is a library's library; that the file is not a Windows
 library, or is one built for another machine; and otherwise Windows' error code with its
 own words. The explanation is worked out only after the refusal, from the files the load
-looked at; nothing is read before a load or after one that succeeds.
+looked at, and nothing is read after a load that succeeds.
+
+Before a load one thing is asked, and only of a path Windows already holds a module under:
+whether the file there is the file that module was mapped from, by the file's volume and index
+and without reading its bytes. Windows hands a held module back for its path whatever is there,
+and refuses to write or delete a file a module is mapped from, so a build cannot write its
+output over a loaded weave: its linker is refused. Such a library can only be moved aside, and
+when another file then stands at its path the load is refused, naming the path and saying to
+load the file there from another path
+([the file a path names](#the-file-a-path-names)). Where Windows does not say which file a
+module was mapped from, the module stands for its path.
 
 Whether a refused image may show the system's error dialog is the host's to decide, not
 Loom's. Nothing in Loom sets the process's error mode or a thread's, so a load runs under
