@@ -50,8 +50,9 @@ KernelLifetimeCounts& ledger() noexcept {
 // ---- platform loader ------------------------------------------------------
 
 // Each platform's loader file says how a weave is opened there and what a refusal says. Both
-// answer for the file at the path as it is now, never for an image the platform still holds
-// under that path from a file since replaced.
+// answer for the file at the path as it is now, though the platform hands back an image it holds
+// under that path from a file since replaced. The POSIX one says which images of the host's own it
+// shares without knowing their file.
 void* lib_open(const std::string& path, std::string& error) {
 #if defined(_WIN32)
     // The Windows backend (see Kernel::containment_note).
