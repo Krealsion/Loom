@@ -24,9 +24,12 @@
 #endif
 
 #include <algorithm>
+#include <cerrno>
 #include <cstddef>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -82,6 +85,59 @@ inline Steward steward_state(Switchboard& bus, WeaveId id) {
 
 // A correlation the asker chooses and the steward is never told in any payload.
 constexpr std::uint64_t kAskCorrelation = 0x5EEDu;
+
+// ---- a library rebuilt where it was loaded from ------------------------------
+
+/// A folder of the build tree holding one copy of the plain fixture weave under `name`, as a
+/// maker's build folder holds the weave it built. Emptied first, so a run reads nothing an
+/// earlier one left.
+std::filesystem::path
+built_in(const char* folder,
+         const std::filesystem::path& name = std::filesystem::path(ZEN_SO_WEAVE).filename()) {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::path(ZEN_SO_WEAVE).parent_path() / folder;
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    fs::copy_file(ZEN_SO_WEAVE, dir / name);
+    return dir / name;
+}
+
+/// Puts the build `rebuild` at `at`, over a library a process may hold loaded, as a build does.
+/// A POSIX linker removes its last output and creates a file of that name, so the process keeps
+/// the file it mapped and the name holds another. Windows refuses to delete or write a library a
+/// process holds, which is what its linkers meet; such a library can only be moved aside first,
+/// so that is done here, and where it went is returned for the case to remove once it is free.
+std::filesystem::path rebuild_at(const std::filesystem::path& at, const char* rebuild) {
+    namespace fs = std::filesystem;
+#if defined(_WIN32)
+    fs::path aside = at;
+    aside += ".aside";
+    fs::rename(at, aside);
+    fs::copy_file(rebuild, at);
+    return aside;
+#else
+    fs::remove(at);
+    fs::copy_file(rebuild, at);
+    return {};
+#endif
+}
+
+std::ptrdiff_t entries_in(const std::filesystem::path& dir) {
+    namespace fs = std::filesystem;
+    return std::distance(fs::directory_iterator(dir), fs::directory_iterator{});
+}
+
+#if !defined(_WIN32)
+/// Whether the process holds an image under `at`, asked without loading one. A kernel whose weave
+/// was opened from a private copy holds none there.
+bool held_under(const std::filesystem::path& at) {
+    void* const image = ::dlopen(at.c_str(), RTLD_NOW | RTLD_LOCAL | RTLD_NOLOAD);
+    if (image != nullptr) {
+        ::dlclose(image);
+    }
+    return image != nullptr;
+}
+#endif
 
 } // namespace
 
@@ -300,6 +356,382 @@ TEST_CASE("hot-reload swaps the library and the state survives the swap") {
     REQUIRE_FALSE(recorder.weave->handled_values.empty()); // guard the index below
     CHECK(recorder.weave->handled_values.back() == 9);
 }
+
+#if !defined(_WIN32)
+TEST_CASE("a weave rebuilt at the path it was loaded from reloads as the rebuild, its state kept") {
+    // The loader hands back the image it holds under a path, whatever file is there now. A reload
+    // that took that image for the rebuild would answer ok over the old code, so the case reads
+    // which build answers: the rebuild adds 1000 to what it is sent.
+    const std::filesystem::path at = built_in("rebuilt-where-loaded");
+    Switchboard bus;
+    Kernel kernel(bus, sbfx::fixture_admission());
+    Registered recorder = register_probe(bus, {pong_schema()});
+    const LoadResult lr = kernel.load("t", at.string());
+    REQUIRE_MESSAGE(lr.ok, lr.error);
+    const WeaveId id = lr.id;
+    for (int i = 0; i < 3; ++i) {
+        bus.send(id, Message(ping(1), WeaveId{}, recorder.id));
+    }
+    bus.drain_until_idle();
+    CHECK(live_count(bus, id) == 3);
+
+    rebuild_at(at, ZEN_SO_PONG_OFFSET);
+    const ReloadResult rr = kernel.reload_from("t", at.string());
+    REQUIRE_MESSAGE(rr.ok, rr.error);
+    CHECK(rr.reloaded);
+    CHECK(kernel.weave_id("t") == id);
+    CHECK(live_count(bus, id) == 3);
+
+    bus.send(id, Message(ping(9), WeaveId{}, recorder.id));
+    bus.drain_until_idle();
+    REQUIRE_FALSE(recorder.weave->handled_values.empty());
+    CHECK(recorder.weave->handled_values.back() == 1009);
+
+    // The rebuild was opened from a private copy beside the library, and the copy is gone.
+    CHECK(entries_in(at.parent_path()) == 1);
+}
+
+TEST_CASE("a weave rebuilt and reloaded from its path again and again answers as the last build") {
+    // A maker's loop. Each round meets the path in another state: held by the build first loaded,
+    // then free once that build is closed, then held by a build this kernel opened by the path
+    // and that a later file has replaced. Every round must answer as the file there now.
+    const std::filesystem::path at = built_in("rebuilt-again-and-again");
+    Switchboard bus;
+    Kernel kernel(bus, sbfx::fixture_admission());
+    Registered recorder = register_probe(bus, {pong_schema()});
+    const LoadResult lr = kernel.load("t", at.string());
+    REQUIRE_MESSAGE(lr.ok, lr.error);
+
+    for (int round = 0; round < 6; ++round) {
+        CAPTURE(round);
+        const bool offset = round % 2 == 0;
+        rebuild_at(at, offset ? ZEN_SO_PONG_OFFSET : ZEN_SO_WEAVE_B);
+        const ReloadResult rr = kernel.reload_from("t", at.string());
+        REQUIRE_MESSAGE(rr.ok, rr.error);
+        CHECK(rr.reloaded);
+        bus.send(lr.id, Message(ping(9), WeaveId{}, recorder.id));
+        bus.drain_until_idle();
+        REQUIRE_FALSE(recorder.weave->handled_values.empty());
+        CHECK(recorder.weave->handled_values.back() == (offset ? 1009 : 9));
+        CHECK(live_count(bus, lr.id) == round + 1);
+        CHECK(entries_in(at.parent_path()) == 1);
+    }
+}
+
+TEST_CASE("a rebuild refused at reload is judged again at the next reload from its path") {
+    // A refused candidate is closed, and the incumbent is still the image the loader holds under
+    // the path. The next reload from there must open the file again: taking the incumbent's image
+    // for it would answer ok, over the old code, for a build just refused.
+    const std::filesystem::path at = built_in("rebuilt-and-refused");
+    Switchboard bus;
+    Kernel kernel(bus, sbfx::fixture_admission());
+    Registered recorder = register_probe(bus, {pong_schema()});
+    const LoadResult lr = kernel.load("t", at.string());
+    REQUIRE_MESSAGE(lr.ok, lr.error);
+
+    rebuild_at(at, ZEN_SO_V2);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        CAPTURE(attempt);
+        const ReloadResult rr = kernel.reload_from("t", at.string());
+        CHECK(rr.ok);
+        CHECK_FALSE(rr.reloaded);
+        CHECK(rr.version_mismatch);
+    }
+
+    bus.send(lr.id, Message(ping(5), WeaveId{}, recorder.id));
+    bus.drain_until_idle();
+    REQUIRE_FALSE(recorder.weave->handled_values.empty());
+    CHECK(recorder.weave->handled_values.back() == 5);
+    CHECK(entries_in(at.parent_path()) == 1);
+}
+
+TEST_CASE("two weaves loaded from one path each reload as the rebuild written there") {
+    // The first reload leaves the old image loaded under the path, for the second weave. The
+    // second reload meets the same held path and the same rebuilt file, and must not take the
+    // old image either.
+    const std::filesystem::path at = built_in("rebuilt-under-two");
+    Switchboard bus;
+    Kernel kernel(bus, sbfx::fixture_admission());
+    Registered recorder = register_probe(bus, {pong_schema()});
+    const LoadResult first = kernel.load("first", at.string());
+    REQUIRE_MESSAGE(first.ok, first.error);
+    const LoadResult second = kernel.load("second", at.string());
+    REQUIRE_MESSAGE(second.ok, second.error);
+    const auto answer_of = [&](WeaveId id) {
+        bus.send(id, Message(ping(9), WeaveId{}, recorder.id));
+        bus.drain_until_idle();
+        REQUIRE_FALSE(recorder.weave->handled_values.empty());
+        return recorder.weave->handled_values.back();
+    };
+
+    rebuild_at(at, ZEN_SO_PONG_OFFSET);
+    const ReloadResult one = kernel.reload_from("first", at.string());
+    REQUIRE_MESSAGE(one.ok, one.error);
+    CHECK(one.reloaded);
+    CHECK(answer_of(first.id) == 1009);
+    CHECK(answer_of(second.id) == 9); // not reloaded yet: the build it was loaded as
+
+    const ReloadResult two = kernel.reload_from("second", at.string());
+    REQUIRE_MESSAGE(two.ok, two.error);
+    CHECK(two.reloaded);
+    CHECK(answer_of(second.id) == 1009);
+    CHECK(entries_in(at.parent_path()) == 1);
+}
+
+TEST_CASE("a reload whose private copy cannot be written is refused by name, the old code left") {
+    // The copy is written beside the library under a longer name. A library named at the file
+    // system's limit leaves no room for one, whoever runs the case: a folder made read-only
+    // would not stop a privileged user.
+    namespace fs = std::filesystem;
+    const fs::path extension = fs::path(ZEN_SO_WEAVE).extension();
+    const fs::path at =
+        built_in("rebuilt-no-room", std::string(250 - extension.string().size(), 'w') +
+                                        extension.string());
+    Switchboard bus;
+    Kernel kernel(bus, sbfx::fixture_admission());
+    Registered recorder = register_probe(bus, {pong_schema()});
+    const LoadResult lr = kernel.load("t", at.string());
+    REQUIRE_MESSAGE(lr.ok, lr.error);
+    for (int i = 0; i < 3; ++i) {
+        bus.send(lr.id, Message(ping(1), WeaveId{}, recorder.id));
+    }
+    bus.drain_until_idle();
+
+    rebuild_at(at, ZEN_SO_PONG_OFFSET);
+    const ReloadResult rr = kernel.reload_from("t", at.string());
+    CHECK_FALSE(rr.ok);
+    CHECK_FALSE(rr.reloaded);
+    CHECK_MESSAGE(rr.error.find(at.string()) != std::string::npos, rr.error);
+    CHECK_MESSAGE(rr.error.find(std::strerror(ENAMETOOLONG)) != std::string::npos, rr.error);
+
+    CHECK(live_count(bus, lr.id) == 3);
+    bus.send(lr.id, Message(ping(9), WeaveId{}, recorder.id));
+    bus.drain_until_idle();
+    REQUIRE_FALSE(recorder.weave->handled_values.empty());
+    CHECK(recorder.weave->handled_values.back() == 9);
+    CHECK(entries_in(at.parent_path()) == 1);
+    fs::remove_all(at.parent_path());
+}
+
+TEST_CASE("a library the host itself holds open is shared by a load from its path, uncopied") {
+    // A host may open a weave's library itself, beside the kernel, and count on both opens
+    // naming one image. The library is named at the file system's limit, where no copy can be
+    // written: a load that succeeds there took the image the host holds.
+    namespace fs = std::filesystem;
+    const fs::path extension = fs::path(ZEN_SO_WEAVE).extension();
+    const fs::path at =
+        built_in("held-by-the-host", std::string(250 - extension.string().size(), 'w') +
+                                         extension.string());
+    void* const own = ::dlopen(at.c_str(), RTLD_NOW | RTLD_LOCAL);
+    REQUIRE(own != nullptr);
+    {
+        Switchboard bus;
+        Kernel kernel(bus, sbfx::fixture_admission());
+        Registered recorder = register_probe(bus, {pong_schema()});
+        const LoadResult lr = kernel.load("t", at.string());
+        REQUIRE_MESSAGE(lr.ok, lr.error);
+        const ReloadResult rr = kernel.reload_from("t", at.string());
+        REQUIRE_MESSAGE(rr.ok, rr.error);
+        CHECK(rr.reloaded);
+        bus.send(lr.id, Message(ping(9), WeaveId{}, recorder.id));
+        bus.drain_until_idle();
+        REQUIRE_FALSE(recorder.weave->handled_values.empty());
+        CHECK(recorder.weave->handled_values.back() == 9);
+    }
+    ::dlclose(own);
+    fs::remove_all(at.parent_path());
+}
+
+TEST_CASE("a host's own share of a library never makes its rebuild reload as the old build") {
+    // The host's share keeps the first build loaded under the path after the kernel has closed
+    // its own. Each later rebuild must still be told from it: a kernel that forgot the image at
+    // its own last close would take it for the next file written there.
+    const std::filesystem::path at = built_in("rebuilt-under-a-host-share");
+    Switchboard bus;
+    Kernel kernel(bus, sbfx::fixture_admission());
+    Registered recorder = register_probe(bus, {pong_schema()});
+    const LoadResult lr = kernel.load("t", at.string());
+    REQUIRE_MESSAGE(lr.ok, lr.error);
+    void* const own = ::dlopen(at.c_str(), RTLD_NOW | RTLD_LOCAL);
+    REQUIRE(own != nullptr);
+
+    for (int round = 0; round < 3; ++round) {
+        CAPTURE(round);
+        rebuild_at(at, ZEN_SO_PONG_OFFSET);
+        const ReloadResult rr = kernel.reload_from("t", at.string());
+        REQUIRE_MESSAGE(rr.ok, rr.error);
+        CHECK(rr.reloaded);
+        bus.send(lr.id, Message(ping(9), WeaveId{}, recorder.id));
+        bus.drain_until_idle();
+        REQUIRE_FALSE(recorder.weave->handled_values.empty());
+        CHECK(recorder.weave->handled_values.back() == 1009);
+        CHECK(entries_in(at.parent_path()) == 1);
+    }
+    ::dlclose(own);
+}
+
+TEST_CASE("a library the host closed, rebuilt and opened again is shared by a load from its path") {
+    // The host's share outlives the kernel's, and then the host closes it too, so the image is
+    // gone. The loader often gives the next image the same address, and a kernel that took it for
+    // the image it knew would open a second image of the rebuild from a private copy. Whether the
+    // rebuild lands before the host's close or after decides whether the file system can give it
+    // the old file's number, so both orders run. In the last two rounds the kernel loads and
+    // unloads another weave before it meets the path again, which must not vouch for the image.
+    for (const int round : {0, 1, 2, 3}) {
+        CAPTURE(round);
+        const bool rebuilt_while_open = round % 2 == 1;
+        const bool kernel_busy = round >= 2;
+        const std::filesystem::path at = built_in("closed-rebuilt-reopened");
+        void* const first = ::dlopen(at.c_str(), RTLD_NOW | RTLD_LOCAL);
+        REQUIRE(first != nullptr);
+        Switchboard bus;
+        Kernel kernel(bus, sbfx::fixture_admission());
+        Registered recorder = register_probe(bus, {pong_schema()});
+        const LoadResult before = kernel.load("t", at.string());
+        REQUIRE_MESSAGE(before.ok, before.error);
+        REQUIRE(kernel.unload("t"));
+        if (rebuilt_while_open) {
+            rebuild_at(at, ZEN_SO_PONG_OFFSET);
+        }
+        ::dlclose(first);
+        CHECK_FALSE(held_under(at)); // closed by both: nothing keeps the image for its record
+        if (!rebuilt_while_open) {
+            rebuild_at(at, ZEN_SO_PONG_OFFSET);
+        }
+
+        void* const second = ::dlopen(at.c_str(), RTLD_NOW | RTLD_LOCAL);
+        REQUIRE(second != nullptr);
+        // Says when this run did not meet the repeated address, as under an allocator that holds
+        // freed memory back: the rest then passes without having tried what the case is for.
+        WARN_MESSAGE(second == first, "the loader gave the rebuild's image another address");
+        if (kernel_busy) {
+            const LoadResult other = kernel.load("other", ZEN_SO_WEAVE_B);
+            REQUIRE_MESSAGE(other.ok, other.error);
+            REQUIRE(kernel.unload("other"));
+        }
+        const LoadResult after = kernel.load("t", at.string());
+        REQUIRE_MESSAGE(after.ok, after.error);
+        bus.send(after.id, Message(ping(9), WeaveId{}, recorder.id));
+        bus.drain_until_idle();
+        REQUIRE_FALSE(recorder.weave->handled_values.empty());
+        CHECK(recorder.weave->handled_values.back() == 1009);
+        CHECK(entries_in(at.parent_path()) == 1);
+
+        // With the host's share closed, the path still names an image only if the kernel's is it.
+        ::dlclose(second);
+        CHECK(held_under(at));
+        REQUIRE(kernel.unload("t"));
+        CHECK_FALSE(held_under(at));
+    }
+}
+
+TEST_CASE("a host's share still open is told from a rebuild while the host loads and unloads others") {
+    // The host's traffic with another library moves everything the loader counts, as closing this
+    // one and opening its rebuild would. The share never closed, so each rebuild is opened anew.
+    const std::filesystem::path at = built_in("rebuilt-beside-host-traffic");
+    Switchboard bus;
+    Kernel kernel(bus, sbfx::fixture_admission());
+    Registered recorder = register_probe(bus, {pong_schema()});
+    const LoadResult lr = kernel.load("t", at.string());
+    REQUIRE_MESSAGE(lr.ok, lr.error);
+    void* const own = ::dlopen(at.c_str(), RTLD_NOW | RTLD_LOCAL);
+    REQUIRE(own != nullptr);
+
+    for (int round = 0; round < 3; ++round) {
+        CAPTURE(round);
+        void* const other = ::dlopen(ZEN_SO_WEAVE_B, RTLD_NOW | RTLD_LOCAL);
+        REQUIRE(other != nullptr);
+        ::dlclose(other);
+        rebuild_at(at, ZEN_SO_PONG_OFFSET);
+        const ReloadResult rr = kernel.reload_from("t", at.string());
+        REQUIRE_MESSAGE(rr.ok, rr.error);
+        CHECK(rr.reloaded);
+        bus.send(lr.id, Message(ping(9), WeaveId{}, recorder.id));
+        bus.drain_until_idle();
+        REQUIRE_FALSE(recorder.weave->handled_values.empty());
+        CHECK(recorder.weave->handled_values.back() == 1009);
+        CHECK(entries_in(at.parent_path()) == 1);
+    }
+    ::dlclose(own);
+}
+
+TEST_CASE("a library written over in place under a host's open share is opened anew") {
+    // Written in place, the file keeps its number, so the host's image is still mapped from the
+    // file at the path; what tells them apart is that no library came or went but the kernel's
+    // own. One byte is added after the library's end, where the loader reads nothing: the host's
+    // image is mapped from this very file, and other code in it would break the host's share.
+    //
+    // The second reload meets a host's share alone, and the third comes after the kernel has
+    // opened and closed a private copy of its own. Which image the kernel took shows only once the
+    // host's share is closed, and a reload that wrongly took the host's would be put right by the
+    // next, so each number of reloads is a run of its own.
+    for (const int reloads : {1, 2, 3}) {
+        CAPTURE(reloads);
+        const std::filesystem::path at = built_in("written-over-under-a-host-share");
+        Switchboard bus;
+        Kernel kernel(bus, sbfx::fixture_admission());
+        const LoadResult lr = kernel.load("t", at.string());
+        REQUIRE_MESSAGE(lr.ok, lr.error);
+        void* const own = ::dlopen(at.c_str(), RTLD_NOW | RTLD_LOCAL);
+        REQUIRE(own != nullptr);
+
+        for (int done = 0; done < reloads; ++done) {
+            std::ofstream(at, std::ios::binary | std::ios::app).put('\0');
+            const ReloadResult rr = kernel.reload_from("t", at.string());
+            REQUIRE_MESSAGE(rr.ok, rr.error);
+            CHECK(rr.reloaded);
+            CHECK(entries_in(at.parent_path()) == 1);
+        }
+        ::dlclose(own);
+        CHECK_FALSE(held_under(at)); // the kernel's image is one of its own
+    }
+}
+#else
+TEST_CASE("on Windows a rebuild at the path a weave was loaded from is refused by name") {
+    // Windows hands back the module it holds under a path, and a copy to open the rebuild from
+    // could not be removed while loaded. So the reload is refused rather than answered ok over
+    // the old code, and the weave is left whole: it reloads from another path as the rebuild.
+    namespace fs = std::filesystem;
+    const fs::path at = built_in("rebuilt-where-loaded");
+    Switchboard bus;
+    Kernel kernel(bus, sbfx::fixture_admission());
+    Registered recorder = register_probe(bus, {pong_schema()});
+    const LoadResult lr = kernel.load("t", at.string());
+    REQUIRE_MESSAGE(lr.ok, lr.error);
+    const WeaveId id = lr.id;
+    for (int i = 0; i < 3; ++i) {
+        bus.send(id, Message(ping(1), WeaveId{}, recorder.id));
+    }
+    bus.drain_until_idle();
+    const auto answer = [&] {
+        bus.send(id, Message(ping(9), WeaveId{}, recorder.id));
+        bus.drain_until_idle();
+        REQUIRE_FALSE(recorder.weave->handled_values.empty());
+        return recorder.weave->handled_values.back();
+    };
+
+    const fs::path aside = rebuild_at(at, ZEN_SO_PONG_OFFSET);
+    const ReloadResult refused = kernel.reload_from("t", at.string());
+    CHECK_FALSE(refused.ok);
+    CHECK_FALSE(refused.reloaded);
+    CHECK_MESSAGE(refused.error.find(at.string()) != std::string::npos, refused.error);
+    CHECK_MESSAGE(refused.error.find("another path") != std::string::npos, refused.error);
+    CHECK(answer() == 9);
+    CHECK(live_count(bus, id) == 4);
+    CHECK(entries_in(at.parent_path()) == 2); // the rebuild, and the held library moved aside
+
+    fs::path other = at;
+    other += ".rebuilt";
+    fs::copy_file(at, other);
+    const ReloadResult rr = kernel.reload_from("t", other.string());
+    REQUIRE_MESSAGE(rr.ok, rr.error);
+    CHECK(rr.reloaded);
+    CHECK(kernel.weave_id("t") == id);
+    CHECK(answer() == 1009);
+    CHECK(live_count(bus, id) == 5);
+    CHECK(fs::remove(aside)); // the old build is no longer loaded, so Windows lets it go
+}
+#endif
 
 TEST_CASE("intentional hot-reload spends no crash-revival budget: it never exhausts") {
     Switchboard bus;

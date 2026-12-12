@@ -172,6 +172,8 @@ add_library(zen-kernel
     src/kernel/admission.cpp)
 if(WIN32)
     target_sources(zen-kernel PRIVATE src/kernel/windows_loader.cpp)
+else()
+    target_sources(zen-kernel PRIVATE src/kernel/posix_loader.cpp)
 endif()
 
 target_include_directories(zen-kernel
