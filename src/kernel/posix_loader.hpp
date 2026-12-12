@@ -12,7 +12,7 @@ namespace loom::detail {
 /// Opens the weave at `path` with the platform's loader, its symbols kept to itself, and returns
 /// the image, or nullptr with `error` saying why.
 ///
-/// An image opened here is never taken for a file written at its path since. The loader hands
+/// An image still open here is never taken for a file written at its path since. The loader hands
 /// back an image it already holds under a path, whatever file is there now; so a path whose held
 /// image was opened here from another file than the one there now is opened from a private copy
 /// written beside the library and removed once the image is mapped, so nothing is left beside
@@ -21,7 +21,10 @@ namespace loom::detail {
 ///
 /// An image the process holds by other means, a library the host linked or opened itself, is
 /// the host's own: it is shared for its path as the loader shares it, and counts from then on as
-/// opened here from the file there at that moment. A path with no folder in it names no file:
+/// opened here from the file there at that moment. It stops counting so once the image is gone:
+/// a host that closed its share and opened the library again holds a new image, which is its own
+/// in turn. Where the platform cannot say which of the two the host holds, the file at the path
+/// is opened from a private copy if it has changed. A path with no folder in it names no file:
 /// the loader searches for it, and is asked as it is.
 void* posix_open_library(const std::string& path, std::string& error);
 

@@ -48,7 +48,7 @@ logger             portable  15
 bridge             portable  41
 bridge             posix     8
 kernel             kernel    143
-kernel             posix     9
+kernel             posix     12
 kernel             windows   1
 handoff            kernel    10
 manager            kernel    43

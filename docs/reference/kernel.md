@@ -61,7 +61,7 @@ not reload into, or from, one built against these, and is replaced instead.
 platform's loader keeps one image for a path: asked for a path it already holds, it hands that
 image back, whatever file is there since. A weave rebuilt where it was built and reloaded from
 there would be the old code again under a reload that says it took the new, so the kernel never
-takes an image it opened for a file written at its path since.
+takes an image it still has open for a file written at its path since.
 
 On POSIX, an image the kernel opened by a path stands for that path only while the file there is
 the one seen at its open: the same device, number, size and times. Any other file there (a
@@ -79,6 +79,32 @@ kernel from the file there at that moment. An image opened from a private copy i
 no one: the path goes on naming the build the host holds, and names the file there once that
 build is closed. A host that must share one image with the kernel across a rebuild reloads the
 rebuild from a path the loader does not hold.
+
+A host may also close its share once the kernel's weave is unloaded, and open the library again
+after a rebuild. That is a new image and the host's own, so a load from the path shares it, though
+the platform's loader may give it the old image's address. On Linux the kernel tells the two apart
+by what the loader has loaded and unloaded since, and by which file the image is mapped from. A
+share the host never closed is still told from a rebuild, whatever else the host loads and unloads.
+The kernel holds nothing open to know this: an image the host and the kernel have both closed is
+unloaded.
+
+Three states remain where the kernel does not know which build the host's image is:
+
+- **The host opened the library before a rebuild, and the kernel meets it for the first time
+  after.** The host's image is shared, and the weave answers as the old build. A host that opens a
+  weave's library beside the kernel counts on one image, so an image the kernel has no record of
+  is never opened twice. The same holds for an image the host opened again after the kernel knew
+  its last one, unless the platform's loader gave it that one's address: the kernel then asks
+  which file it is mapped from, and opens the rebuild from a private copy.
+- **The file was written over in place while only the host held it, and the host has both loaded
+  and unloaded other libraries since.** This reads as a library closed, rebuilt and opened again,
+  and is shared as one. The host's image is mapped from that file, so it already holds some of the
+  new bytes. A build that writes a new file under the old name, as a linker does, is never met
+  this way.
+- **The process cannot read its table of mappings (`/proc/self/maps`), or the platform is not
+  Linux.** A host that closed the library and opened its rebuild holds one image and the kernel
+  opens another, from a private copy. The kernel errs this way because the other way would answer
+  `ok` over the old code.
 
 Where the copy cannot be made, as in a folder the host cannot write, the open is refused after
 `open failed: `, naming the library, the file that failed and the system's reason, and a copy
