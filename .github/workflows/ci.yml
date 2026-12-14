@@ -191,6 +191,13 @@ jobs:
       - name: Build
         run: cmake --build build --parallel "$(nproc)"
 
+      # A multi-config generator (Visual Studio, Ninja Multi-Config) gives a built file a path in
+      # each configuration, and a file the configure writes once for all of them refuses there.
+      - name: Configure under a multi-config generator
+        run: |
+          ninja --version
+          cmake -S . -B build-multi-config -G "Ninja Multi-Config"
+
       - name: Verify the repository-owned population (verbose evidence lane)
         run: |
           set +e
