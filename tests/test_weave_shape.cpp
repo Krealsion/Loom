@@ -38,6 +38,67 @@ struct Everything {
               ZEN_FIELD(nested), ZEN_FIELD(ints), ZEN_FIELD(inners));
 };
 
+// `Everything` again, its members registered in one list.
+namespace listed {
+struct Everything {
+    std::int64_t i;
+    double f;
+    std::string t;
+    bool b;
+    loom::Bytes y;
+    Inner nested;
+    std::vector<std::int64_t> ints;
+    std::vector<Inner> inners;
+    ZEN_SHAPE(Everything, 1, ZEN_FIELDS(i, f, t, b, y, nested, ints, inners));
+};
+// A run beside tagged members, and a run of one.
+struct Mixed {
+    std::int64_t a;
+    std::int64_t b;
+    std::int64_t c;
+    std::int64_t d;
+    ZEN_SHAPE(Mixed, 1, ZEN_FIELDS(a, b), ZEN_EXPOSE(c), ZEN_FIELDS(d));
+};
+// The most members one ZEN_FIELDS names.
+struct Wide {
+    std::int64_t m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17,
+    m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28, m29, m30, m31, m32, m33, m34, m35, m36,
+    m37, m38, m39, m40, m41, m42, m43, m44, m45, m46, m47, m48, m49, m50, m51, m52, m53, m54, m55,
+    m56, m57, m58, m59, m60, m61, m62, m63, m64, m65, m66, m67, m68, m69, m70, m71, m72, m73, m74,
+    m75, m76, m77, m78, m79, m80, m81, m82, m83, m84, m85, m86, m87, m88, m89, m90, m91, m92, m93,
+    m94, m95, m96, m97, m98, m99, m100, m101, m102, m103, m104, m105, m106, m107, m108, m109, m110,
+    m111, m112, m113, m114, m115, m116, m117, m118, m119, m120, m121, m122, m123, m124, m125, m126,
+    m127, m128, m129, m130, m131, m132, m133, m134, m135, m136, m137, m138, m139, m140, m141, m142,
+    m143, m144, m145, m146, m147, m148, m149, m150, m151, m152, m153, m154, m155, m156, m157, m158,
+    m159, m160, m161, m162, m163, m164, m165, m166, m167, m168, m169, m170, m171, m172, m173, m174,
+    m175, m176, m177, m178, m179, m180, m181, m182, m183, m184, m185, m186, m187, m188, m189, m190,
+    m191, m192, m193, m194, m195, m196, m197, m198, m199, m200, m201, m202, m203, m204, m205, m206,
+    m207, m208, m209, m210, m211, m212, m213, m214, m215, m216, m217, m218, m219, m220, m221, m222,
+    m223, m224, m225, m226, m227, m228, m229, m230, m231, m232, m233, m234, m235, m236, m237, m238,
+    m239, m240, m241, m242, m243, m244, m245, m246, m247, m248, m249, m250, m251, m252, m253, m254,
+    m255;
+    ZEN_SHAPE(Wide, 1, ZEN_FIELDS(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14,
+                   m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28, m29, m30,
+                   m31, m32, m33, m34, m35, m36, m37, m38, m39, m40, m41, m42, m43, m44, m45, m46,
+                   m47, m48, m49, m50, m51, m52, m53, m54, m55, m56, m57, m58, m59, m60, m61, m62,
+                   m63, m64, m65, m66, m67, m68, m69, m70, m71, m72, m73, m74, m75, m76, m77, m78,
+                   m79, m80, m81, m82, m83, m84, m85, m86, m87, m88, m89, m90, m91, m92, m93, m94,
+                   m95, m96, m97, m98, m99, m100, m101, m102, m103, m104, m105, m106, m107, m108,
+                   m109, m110, m111, m112, m113, m114, m115, m116, m117, m118, m119, m120, m121,
+                   m122, m123, m124, m125, m126, m127, m128, m129, m130, m131, m132, m133, m134,
+                   m135, m136, m137, m138, m139, m140, m141, m142, m143, m144, m145, m146, m147,
+                   m148, m149, m150, m151, m152, m153, m154, m155, m156, m157, m158, m159, m160,
+                   m161, m162, m163, m164, m165, m166, m167, m168, m169, m170, m171, m172, m173,
+                   m174, m175, m176, m177, m178, m179, m180, m181, m182, m183, m184, m185, m186,
+                   m187, m188, m189, m190, m191, m192, m193, m194, m195, m196, m197, m198, m199,
+                   m200, m201, m202, m203, m204, m205, m206, m207, m208, m209, m210, m211, m212,
+                   m213, m214, m215, m216, m217, m218, m219, m220, m221, m222, m223, m224, m225,
+                   m226, m227, m228, m229, m230, m231, m232, m233, m234, m235, m236, m237, m238,
+                   m239, m240, m241, m242, m243, m244, m245, m246, m247, m248, m249, m250, m251,
+                   m252, m253, m254, m255));
+};
+} // namespace listed
+
 struct Foo {
     std::int64_t a;
     std::string b;
@@ -378,6 +439,27 @@ TEST_CASE("a shape's field list is a template, instantiated where it is used") {
     CHECK(au::schema_of<Inner>()->fields().size() == 1);
     CHECK(au::schema_of<loom::Refused>()->fields().size() == 1);
     CHECK(au::schema_of<PlainFields>()->fields().size() == 1);
+}
+
+TEST_CASE("ZEN_FIELDS registers the entries a ZEN_FIELD for each member would") {
+    CHECK(au::schema_of<listed::Everything>()->content_id() ==
+          au::schema_of<Everything>()->content_id());
+
+    const std::vector<au::FieldAccess> mixed = au::access_of<listed::Mixed>();
+    REQUIRE(mixed.size() == 4);
+    const char* names[] = {"a", "b", "c", "d"};
+    for (std::size_t i = 0; i < mixed.size(); ++i) {
+        CHECK(mixed[i].name == names[i]);
+        CHECK(mixed[i].writable == (i == 2)); // the tag beside the runs stays its member's own
+    }
+}
+
+TEST_CASE("ZEN_FIELDS names as many as 256 members, in order") {
+    const auto& fields = au::schema_of<listed::Wide>()->fields();
+    REQUIRE(fields.size() == 256);
+    CHECK(fields.front().name == "m0");
+    CHECK(fields[128].name == "m128");
+    CHECK(fields.back().name == "m255");
 }
 
 } // TEST_SUITE

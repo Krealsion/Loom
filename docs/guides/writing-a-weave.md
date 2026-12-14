@@ -41,6 +41,9 @@ struct Greeting {
 };
 ```
 
+A shape with many members lists them in one `ZEN_FIELDS`, which makes the same
+entries a `ZEN_FIELD` for each would: `ZEN_SHAPE(Greeting, 1, ZEN_FIELDS(to, note));`.
+
 A list's element is never optional, and an optional field does not let one
 version's values through another's gate
 ([required and optional fields](../reference/values-and-admission.md#required-and-optional-fields)).

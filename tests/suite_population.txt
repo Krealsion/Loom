@@ -36,7 +36,7 @@ terminal           portable  43
 harness            portable  7
 breathing          portable  1
 schema_codec       portable  7
-weave_shape        portable  4
+weave_shape        portable  15
 weave              portable  17
 ask_book           portable  21
 poke               portable  20
