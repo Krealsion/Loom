@@ -16,6 +16,9 @@
 # that names another is refused here. Before the guard below: each including directory needs it.
 if(MSVC OR CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
     set(LOOM_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    # A function reads the variables of whoever calls it, and a project that takes Loom in with
+    # add_subdirectory calls the contract from a directory where this one was never set.
+    set_property(GLOBAL PROPERTY LOOM_MSVC_RUNTIME_LIBRARY "${LOOM_MSVC_RUNTIME_LIBRARY}")
     if(NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
         set(CMAKE_MSVC_RUNTIME_LIBRARY "${LOOM_MSVC_RUNTIME_LIBRARY}")
     elseif(NOT CMAKE_MSVC_RUNTIME_LIBRARY STREQUAL LOOM_MSVC_RUNTIME_LIBRARY)
@@ -155,8 +158,8 @@ function(loom_weave_build_contract target)
                         "later, and no /MD in the flags).")
                 endif()
             endforeach()
-            set_property(TARGET ${target} PROPERTY MSVC_RUNTIME_LIBRARY
-                         "${LOOM_MSVC_RUNTIME_LIBRARY}")
+            get_property(_loom_runtime GLOBAL PROPERTY LOOM_MSVC_RUNTIME_LIBRARY)
+            set_property(TARGET ${target} PROPERTY MSVC_RUNTIME_LIBRARY "${_loom_runtime}")
             set(_loom_wv "applied: the static C++ runtime (MultiThreaded) -- ${_loom_pe}")
         elseif(MINGW AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
             if(_loom_wt MATCHES "^(SHARED|MODULE)_LIBRARY$")
