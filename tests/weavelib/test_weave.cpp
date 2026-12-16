@@ -844,6 +844,12 @@ public:
 #endif
             bus.send(in.reply_to, Message(std::move(greet)));
         }
+#elif defined(ZEN_WEAVE_PONG_OFFSET)
+        // A rebuild whose behaviour changed and nothing else: the same Pong with its seq moved
+        // by 1000, so a case can tell which build answered.
+        Value pong(pong_schema());
+        pong.set("seq", Cell::integer(seq + 1000));
+        bus.send(in.reply_to, Message(std::move(pong)));
 #else
         Value pong(pong_schema());
         pong.set("seq", Cell::integer(seq));

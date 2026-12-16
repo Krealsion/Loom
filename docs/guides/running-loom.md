@@ -462,6 +462,21 @@ is unchanged — a reload keeps the incumbent's baseline, so reloaded code canno
 with more than the code it replaced. A deliberately different one is a *replacement*, not
 a reload.
 
+A reload opens the file at the path as it is now, and what that asks of you differs by
+platform ([the file a path names](../reference/kernel.md#the-file-a-path-names)):
+
+- **On Linux, rebuild the weave where it is and reload it from there.** The old build runs
+  until the reload swaps it, and the rebuild answers after. The host opens a rebuild at a path
+  it already holds from a private copy, written beside your library and removed at once, so
+  it needs to be able to write in that folder. Where it cannot, the reload is refused with
+  the library's path and the reason, and the old build runs on.
+- **On Windows, load a copy and keep the build's own output free.** Windows lets nothing write
+  or delete a library while it is loaded, so a build whose output the host holds fails at its
+  link. Copy the library to a name of its own and `start` from the copy; after each rebuild,
+  copy the new output to a name that is not loaded and `reload` from that. A library moved
+  aside and rebuilt at the path it was loaded from is refused, and the refusal says to load it
+  from another path: Windows would hand back the old build for that path.
+
 `start`, `stop` and `reload` are your three lifecycle words:
 
 ```text
@@ -851,6 +866,8 @@ what debugging this is:
 | `open failed: …cannot open shared object file` | **the loader.** The path in your boot plan is wrong, or you have not built | the path, or `cmake --build` |
 | `open failed: '…' needs mine-support.dll, which is not beside the weave, …` (Windows) | **the loader.** The weave needs a library that is in none of the places Windows looks | that library beside the weave |
 | `open failed: '…' is not a Windows library` (Windows) | **the file.** Nothing loadable is at that path | the path |
+| `open failed: … is still loaded as it was first opened, … that copy could not be made (…)` | **the folder.** A rebuild at a path the host still holds is opened from a private copy beside it, and the host could not write one there | the folder's permissions, or a copy of the rebuild in a folder the host can write |
+| `open failed: '…' is still loaded as the file first opened there, …` (Windows) | **the path.** Windows would hand back the old build for it | `reload` from a copy of the rebuild under another name |
 | `refused: input line N is longer than 4000 bytes` | **the line's length.** None of it ran | say it again shorter, or split it into several commands <!-- value kMaxCommandBytes in "longer than {} bytes" --> |
 | `admission refused at open: …` | **your own policy.** Nothing about the artifact is wrong | `authority trust <name>` at the console |
 | `admission refused at speak: …` | your policy again, but the code already ran — see [admission](../reference/capabilities.md#admitting-a-loaded-artifact) | the console |

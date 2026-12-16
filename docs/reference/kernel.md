@@ -55,6 +55,67 @@ doors are part of every woven weave's accept-set, so an image built against
 headers with another set of them carries another accepted contract: it does
 not reload into, or from, one built against these, and is replaced instead.
 
+### The file a path names
+
+`load`, `load_candidate` and `reload_from` open **the file at the path as it is now**. The
+platform's loader keeps one image for a path: asked for a path it already holds, it hands that
+image back, whatever file is there since. A weave rebuilt where it was built and reloaded from
+there would be the old code again under a reload that says it took the new, so the kernel never
+takes an image it still has open for a file written at its path since.
+
+On POSIX, an image the kernel opened by a path stands for that path only while the file there is
+the one seen at its open: the same device, number, size and times. Any other file there (a
+linker's new output, a copy written over the old one) is opened from **a private copy**. The
+copy is written beside the library, where the libraries the weave names relative to itself still
+resolve, under a name that opens with a dot, created new and readable by its owner alone. It is
+removed as soon as the image is mapped, so nothing is left beside the library, and an image
+opened this way has no file of its own after that: a tool that reads an image's symbols from its
+file is given the library at the path instead.
+
+An image the process holds by other means, a library the host linked or opened itself, is the
+host's own. A load from its path shares that image, as the loader does and as a host that opens
+a weave's library beside the kernel counts on, and from that load on it counts as opened by the
+kernel from the file there at that moment. An image opened from a private copy is shared with
+no one: the path goes on naming the build the host holds, and names the file there once that
+build is closed. A host that must share one image with the kernel across a rebuild reloads the
+rebuild from a path the loader does not hold.
+
+A host may also close its share once the kernel's weave is unloaded, and open the library again
+after a rebuild. That is a new image and the host's own, so a load from the path shares it, though
+the platform's loader may give it the old image's address. On Linux the kernel tells the two apart
+by what the loader has loaded and unloaded since, and by which file the image is mapped from. A
+share the host never closed is still told from a rebuild, whatever else the host loads and unloads.
+The kernel holds nothing open to know this: an image the host and the kernel have both closed is
+unloaded.
+
+Three states remain where the kernel does not know which build the host's image is:
+
+- **The host opened the library before a rebuild, and the kernel meets it for the first time
+  after.** The host's image is shared, and the weave answers as the old build. A host that opens a
+  weave's library beside the kernel counts on one image, so an image the kernel has no record of
+  is never opened twice. The same holds for an image the host opened again after the kernel knew
+  its last one, unless the platform's loader gave it that one's address: the kernel then asks
+  which file it is mapped from, and opens the rebuild from a private copy.
+- **The file was written over in place while only the host held it, and the host has both loaded
+  and unloaded other libraries since.** This reads as a library closed, rebuilt and opened again,
+  and is shared as one. The host's image is mapped from that file, so it already holds some of the
+  new bytes. A build that writes a new file under the old name, as a linker does, is never met
+  this way.
+- **The process cannot read its table of mappings (`/proc/self/maps`), or the platform is not
+  Linux.** A host that closed the library and opened its rebuild holds one image and the kernel
+  opens another, from a private copy. The kernel errs this way because the other way would answer
+  `ok` over the old code.
+
+Where the copy cannot be made, as in a folder the host cannot write, the open is refused after
+`open failed: `, naming the library, the file that failed and the system's reason, and a copy
+that cannot be removed is refused the same way. A refused reload leaves the incumbent as it
+was. A name with no folder in it names no file, and the loader searches for it as it always
+has.
+
+On Windows there is no private copy, since a copy loaded in the library's place could not be
+removed while it is loaded. A path whose held module was mapped from another file than the one
+there now is refused instead ([opening a weave on Windows](#opening-a-weave-on-windows)).
+
 ## Role truth
 
 `roles_of` / `query_role` / `weave_id` derive from the Switchboard's live
@@ -134,7 +195,17 @@ file is at the path; which library the weave needs is in none of those folders, 
 which of its own libraries when it is a library's library; that the file is not a Windows
 library, or is one built for another machine; and otherwise Windows' error code with its
 own words. The explanation is worked out only after the refusal, from the files the load
-looked at; nothing is read before a load or after one that succeeds.
+looked at, and nothing is read after a load that succeeds.
+
+Before a load one thing is asked, and only of a path Windows already holds a module under:
+whether the file there is the file that module was mapped from, by the file's volume and index
+and without reading its bytes. Windows hands a held module back for its path whatever is there,
+and refuses to write or delete a file a module is mapped from, so a build cannot write its
+output over a loaded weave: its linker is refused. Such a library can only be moved aside, and
+when another file then stands at its path the load is refused, naming the path and saying to
+load the file there from another path
+([the file a path names](#the-file-a-path-names)). Where Windows does not say which file a
+module was mapped from, the module stands for its path.
 
 Whether a refused image may show the system's error dialog is the host's to decide, not
 Loom's. Nothing in Loom sets the process's error mode or a thread's, so a load runs under

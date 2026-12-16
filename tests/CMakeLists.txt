@@ -351,6 +351,7 @@ endfunction()
 
 zen_add_test_weave(zen_test_weave)
 zen_add_test_weave(zen_test_weave_b) # an identical "rebuild", for hot-reload
+zen_add_test_weave(zen_test_weave_pong_offset ZEN_WEAVE_PONG_OFFSET) # a rebuild that answers apart
 zen_add_test_weave(zen_test_weave_badsnap ZEN_WEAVE_MALFORMED_SNAPSHOT)
 zen_add_test_weave(zen_test_weave_badmsg ZEN_WEAVE_MALFORMED_MESSAGE)
 zen_add_test_weave(zen_test_weave_v2 ZEN_WEAVE_STATE_V2)
@@ -665,7 +666,8 @@ zen_weave_contract_exempt(zen_test_contract_bypass
     "deliberately withheld, so the unique-symbol sentinel it still carries on ELF, and the "
     "C++ runtime it still imports on PE, keep weave_contract's claims falsifiable")
 
-set(ZEN_KERNEL_WEAVE_LIBS zen_test_weave zen_test_weave_b zen_test_weave_badsnap
+set(ZEN_KERNEL_WEAVE_LIBS zen_test_weave zen_test_weave_b zen_test_weave_pong_offset
+    zen_test_weave_badsnap
     zen_test_weave_badmsg zen_test_weave_v2 zen_test_weave_bequeaths zen_test_weave_heir
     zen_test_weave_wedged zen_test_weave_activates zen_test_weave_activates_b
     zen_test_weave_activates_drift zen_test_weave_activates_conflict zen_test_badabi
@@ -693,6 +695,7 @@ add_dependencies(zen-tests ${ZEN_KERNEL_WEAVE_LIBS})
 target_compile_definitions(zen-tests PRIVATE
     "ZEN_SO_WEAVE=\"$<TARGET_FILE:zen_test_weave>\""
     "ZEN_SO_WEAVE_B=\"$<TARGET_FILE:zen_test_weave_b>\""
+    "ZEN_SO_PONG_OFFSET=\"$<TARGET_FILE:zen_test_weave_pong_offset>\""
     "ZEN_SO_ASKS=\"$<TARGET_FILE:zen_test_weave_asks>\""
     "ZEN_SO_BADSNAP=\"$<TARGET_FILE:zen_test_weave_badsnap>\""
     "ZEN_SO_BADMSG=\"$<TARGET_FILE:zen_test_weave_badmsg>\""
