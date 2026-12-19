@@ -731,6 +731,22 @@ in its own words, or keeps the connection waiting for a person to decide. A refu
 unreachable link is still mounted: it answers `unlinked` to every ask, and `links connect
 <name>` tries again (a new session; nothing from the old one carries over).
 
+**Found again by itself.** A row with `"reconnect": <seconds>` (1 to 3600; 0, the default,
+never) has the link try again by itself once its session is closed or lost: the first try a
+second after the loss, each next one twice as long after the last, never longer than the
+seconds named. A try waits on nothing: the host goes on turning while its connect is made and
+its Hello answered. The link says when an admitted session goes and when one is back, and
+nothing between:
+
+```text
+  link workshop -> 127.0.0.1:7654: lost -- the far host closed the connection; trying again by itself, at most every 5 s
+  link workshop -> 127.0.0.1:7654: admitted again as 'agent' (session 10, after 3 tries); what was open on the old session was told lost
+```
+
+Each session found again is a new one, as with `links connect`: every ask and subscription open
+on the old one is told `lost`, and an asker that wants a subscription again asks for it again.
+A denial is the far host's word, and the link stops trying until `links connect` asks.
+
 **Asking across.** A weave of yours sends the link's role one `loom.link.Ask` — the far
 role it means and its message as bytes — under a correlation of its own
 (`zen/bridge/link.hpp` has the one-line composer). The link answers that ask **exactly once,

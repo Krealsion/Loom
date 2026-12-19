@@ -39,6 +39,7 @@
 #include <zen/kernel/manager.hpp>
 #endif
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <exception>
@@ -382,6 +383,7 @@ public:
             raw->attach(bus_);
             links_.push_back(raw);
             link_ids_.push_back(id);
+            raw->set_reconnect(e.reconnect * 1000, kLinkConnectMs);
             std::string why;
             if (raw->connect(kLinkConnectMs, &why)) {
                 said.push_back("  link " + e.name + " -> " + e.connect + ": admitted as '" +
@@ -391,10 +393,39 @@ public:
                                std::to_string(id.value) + ")");
             } else {
                 said.push_back("  link " + e.name + " -> " + e.connect + ": " + raw->state() +
-                               " -- " + why + " ('links connect " + e.name + "' tries again)");
+                               " -- " + why +
+                               (e.reconnect > 0
+                                    ? " (tried again by itself, at most every " +
+                                          std::to_string(e.reconnect) + " s)"
+                                    : " ('links connect " + e.name + "' tries again)"));
             }
         }
         return said;
+    }
+
+    /// What the links have said by themselves since the last turn (`LinkWeave::set_reconnect`):
+    /// a session lost, one back, a denial that ends the trying.
+    std::vector<std::string> link_news() {
+        std::vector<std::string> said;
+        for (loom::host::LinkWeave* l : links_) {
+            for (std::string& line : l->take_news()) {
+                said.push_back(std::move(line));
+            }
+        }
+        return said;
+    }
+
+    /// Milliseconds until a link has something to do by itself; -1 when none does.
+    std::int64_t ms_to_next_link_due() const {
+        std::int64_t soonest = -1;
+        const auto now = std::chrono::steady_clock::now();
+        for (const loom::host::LinkWeave* l : links_) {
+            const std::optional<std::int64_t> due = l->due_in_ms(now);
+            if (due) {
+                soonest = soonest < 0 ? *due : std::min(soonest, *due);
+            }
+        }
+        return soonest;
     }
 
     // ---- serve mode: the session door and the scoped history reader ---------------------------
@@ -1837,10 +1868,21 @@ int main(int argc, char** argv) {
             });
         }
         const auto rest_after_turn = [&session, &rest] {
-            return session.busy() ? rest.after_turn(0) : rest.after_turn();
+            if (session.busy()) {
+                return rest.after_turn(0);
+            }
+            const std::int64_t due = session.ms_to_next_link_due();
+            return due >= 0 ? rest.after_turn(due) : rest.after_turn();
         };
         while (running) {
             session.turn();
+            for (const std::string& line : session.link_news()) {
+                if (prompt_shown) {
+                    std::cout << '\n';
+                    prompt_shown = false;
+                }
+                std::cout << line << '\n' << std::flush;
+            }
             report_late_answers(session, prompt_shown);
             if (store.notes().size() != notes_shown) {
                 if (prompt_shown) {
