@@ -103,6 +103,17 @@ if(NOT ZEN_WITNESS_DECODE)
 endif()
 zen_run("the decode allowance as a consumer reads it" "${ZEN_WITNESS_DECODE}")
 
+# ---- 1e'. the C door, as a program written in C reaches it ------------------------------
+find_program(ZEN_WITNESS_DOOR witness-door PATHS "${ZEN_WORK}" "${ZEN_WORK}/${ZEN_CONFIG}"
+             NO_DEFAULT_PATH)
+if(NOT ZEN_WITNESS_DOOR)
+    message(FATAL_ERROR
+        "package witness: witness-door was not produced in ${ZEN_WORK}. The C door is installed "
+        "for a program in another language to link; if a C program cannot build against the "
+        "package alone, that claim is false.")
+endif()
+zen_run("the C door as a C program reaches it" "${ZEN_WITNESS_DOOR}")
+
 # ---- 1f. the deciding half, as a second host keeps its person's decisions ----------------
 find_program(ZEN_WITNESS_AUTHORITY witness-authority PATHS "${ZEN_WORK}" "${ZEN_WORK}/${ZEN_CONFIG}"
              NO_DEFAULT_PATH)

@@ -25,6 +25,7 @@ law, implementation, or test.
 | `SENSE-xx` | [sense-laws.md](sense-laws.md) | latest claims: settlement, provenance, role claims, authority, lifetime; joint publication — the showing's recorded answer, the record kept until released; a derived claim, made at each read |
 | `HANDOFF-xx` | [handoff-laws.md](handoff-laws.md) | authored continuity across an incompatible schema: migration, the FIFO boundary, protocol vs state |
 | `KERN-xx` | [kernel-laws.md](kernel-laws.md) | dynamic artifacts, lifetimes, role truth |
+| `DOOR-xx` | [door-laws.md](door-laws.md) | the C door: grown only by addition, a status for each refusal, the core's own code |
 | `POP-xx` | [population-laws.md](population-laws.md) | what a green result means: suite/case/enforcement populations, declared absence, the opt-out |
 | `TIMER-xx` | [Zengine's timer laws](https://github.com/Krealsion/Zengine/blob/main/timer/docs/timer-laws.md), a separate repository | Timer continuity (Zengine owns that truth) |
 
