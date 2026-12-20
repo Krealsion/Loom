@@ -1246,3 +1246,30 @@ if(zen_weave_targets OR TARGET zen_test_contract_applied OR TARGET zen_test_cont
         ${CMAKE_BINARY_DIR}/host-process-work/terminal)
     set_tests_properties(host_terminal_weaves PROPERTIES TIMEOUT 240)
 endif()
+
+# ---- The weave build contract from a project that builds Loom inside it (KERN-05) -------------
+# The contract is a function, run in the directory that calls it: a project that takes Loom's source
+# in with add_subdirectory calls it from its own, where Loom's directory variables are not set. The
+# `weave_contract_subdirectory` entry builds such a project and one weave of it
+# (tests/subdirectory/CMakeLists.txt). It rides the kernel gate, as every loadable weave here does.
+# INCLUDE, LIB and PATH travel with it as `hook_return_types` carries the first two, since it
+# configures, compiles and links in the lane's shell.
+if(TARGET zen-kernel)
+    set(zen_subdirectory_env_path "")
+    if(WIN32)
+        string(REPLACE ";" "|" zen_subdirectory_env_path "$ENV{PATH}")
+    endif()
+    add_test(NAME weave_contract_subdirectory COMMAND ${CMAKE_COMMAND}
+        -DZEN_LOOM_SOURCE=${CMAKE_SOURCE_DIR}
+        -DZEN_WORK=${CMAKE_BINARY_DIR}/subdirectory-witness
+        "-DZEN_GENERATOR=${CMAKE_GENERATOR}"
+        -DZEN_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+        "-DZEN_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
+        -DZEN_CONFIG=$<CONFIG>
+        "-DZEN_ENV_INCLUDE=${zen_hook_env_include}"
+        "-DZEN_ENV_LIB=${zen_hook_env_lib}"
+        "-DZEN_ENV_PATH=${zen_subdirectory_env_path}"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/subdirectory/run.cmake)
+    # It builds Loom's core and switchboard a second time, in its own tree.
+    set_tests_properties(weave_contract_subdirectory PROPERTIES TIMEOUT 900)
+endif()

@@ -202,7 +202,10 @@ contracted weave whose runtime is reached by a throw, a guarded static,
 freed more times than a process has TLS indexes, every index back and each free
 a real unload); the installed-package witness (a weave built against the
 installed package imports no C++ runtime library on Windows, and under MinGW-w64
-carries what returns its indexes); suite `dispatch_loaded` (a host door that
+carries what returns its indexes); CTest entry `weave_contract_subdirectory` (a
+project that builds Loom's source inside its own with `add_subdirectory` builds a
+weave through the function called from its own directory, and on the MSVC ABI that
+weave names the runtime Loom's libraries name); suite `dispatch_loaded` (a host door that
 cannot carry out a request, or whose observer throws, answers refused and the
 loaded handler runs to its end; a byte sink that cannot hold a write refuses the
 load in the host's words); CTest

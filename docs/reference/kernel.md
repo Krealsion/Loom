@@ -378,6 +378,9 @@ a machine that holds only Windows:
   `CMAKE_MSVC_RUNTIME_LIBRARY` of the project that includes it; a project that
   names another runtime is refused at configure, and one whose flags choose a
   runtime by hand (`/MD`, or policy CMP0091 old) is refused by the function.
+  The function names that runtime on each weave from whichever directory calls
+  it, one inside a project that builds Loom's source with `add_subdirectory`
+  among them.
 
   The static runtime includes the C runtime, so a weave's C stdio is its own: it
   writes to the Windows standard handle it loaded with, and a host's redirect
