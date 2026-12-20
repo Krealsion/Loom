@@ -3,10 +3,10 @@
 
 // THE PUBLIC MACRO SURFACE, COMPILED AS A STRANGER: every form of ZEN_SHAPE / ZEN_EXPOSE /
 // ZEN_HIDE, both zero-argument spellings included (the dispatch MSVC's traditional preprocessor
-// cannot perform), ZEN_UNION with and without names, ZEN_ENUM and loom::Any, built against
-// find_package(loom) with no consumer-written compiler switch, so a package that stops carrying
-// its own preprocessor requirement fails here. It ASSERTS what each derives, since a surface that
-// builds but tags or names the wrong fields would pass a compile-only witness.
+// cannot perform), ZEN_FIELDS, ZEN_UNION with and without names, ZEN_ENUM and loom::Any, built
+// against find_package(loom) with no consumer-written compiler switch, so a package that stops
+// carrying its own preprocessor requirement fails here. It ASSERTS what each derives, since a
+// surface that builds but tags or names the wrong fields would pass a compile-only witness.
 
 #include "witness_protocol.hpp"
 
@@ -44,6 +44,15 @@ struct HideAll {
 struct Untagged {
     std::int64_t seq;
     ZEN_SHAPE(Untagged, 1, ZEN_FIELD(seq));
+};
+
+// A run of members in one ZEN_FIELDS, beside a tagged one: each member past the first is
+// written by __VA_OPT__, which the traditional preprocessor does not have.
+struct Listed {
+    std::int64_t a;
+    std::int64_t b;
+    std::int64_t c;
+    ZEN_SHAPE(Listed, 1, ZEN_FIELDS(a, b), ZEN_EXPOSE(c));
 };
 
 // A std::optional member: an optional field of its type, absent when it holds std::nullopt.
@@ -137,6 +146,12 @@ int main() {
         check(f.hidden, "bare ZEN_HIDE() applies to EVERY field");
         check(!f.writable, "bare ZEN_HIDE() exposes nothing");
     }
+
+    // ---- a run of members in one list ---------------------------------------------
+    const std::vector<loom::FieldAccess> li = loom::access_of<Listed>();
+    check(li.size() == 3 && li[0].name == std::string("a") && li[1].name == std::string("b") &&
+              !li[1].writable && li[2].writable,
+          "ZEN_FIELDS(a, b) registers both, in order, untagged, beside ZEN_EXPOSE(c)");
 
     // ---- the untagged default ----------------------------------------------------
     const std::vector<loom::FieldAccess> ut = loom::access_of<Untagged>();

@@ -15,9 +15,9 @@
 //   };
 //
 // The ZEN_FIELD list names each member once more, to capture its name as a string; that
-// repetition is confined to zen_fields(). A member is a required field, except a
-// std::optional<T> member, which is an optional field of T's type: std::nullopt is the field
-// absent. docs/guides/writing-a-weave.md,
+// repetition is confined to zen_fields(), and ZEN_FIELDS(a, b, c) names a run of them at once. A
+// member is a required field, except a std::optional<T> member, which is an optional field of T's
+// type: std::nullopt is the field absent. docs/guides/writing-a-weave.md,
 // docs/reference/values-and-admission.md#required-and-optional-fields
 //
 // A union is a struct with one std::variant member and one line; a case is named by its
@@ -648,6 +648,27 @@ std::vector<FieldAccess> access_of() {
 
 /// Register a member of the enclosing ZEN_SHAPE struct (names it once more).
 #define ZEN_FIELD(member) ::loom::field_entry(#member, &ZenSelf::member)
+
+/// Register several untagged members in one list, in the order written: the same entries a
+/// ZEN_FIELD for each would make, so the same content id. It stands beside tagged ones:
+///     ZEN_SHAPE(Shot, 1, ZEN_FIELDS(x, y, angle), ZEN_EXPOSE(speed));
+/// It names at least one member and at most 256.
+#define ZEN_FIELDS(...) ZEN_DETAIL_RESCAN(ZEN_DETAIL_FIELDS_EACH(__VA_ARGS__))
+#define ZEN_DETAIL_FIELDS_EACH(member, ...)                                                        \
+    ZEN_FIELD(member) __VA_OPT__(, ZEN_DETAIL_FIELDS_AGAIN ZEN_DETAIL_PARENS(__VA_ARGS__))
+#define ZEN_DETAIL_FIELDS_AGAIN() ZEN_DETAIL_FIELDS_EACH
+#define ZEN_DETAIL_PARENS ()
+// A macro is never expanded inside its own expansion, so each member past the first waits for
+// one more reading of the line: these read it enough times for the 256 ZEN_FIELDS promises.
+#define ZEN_DETAIL_RESCAN(...) ZEN_DETAIL_RESCAN_A(ZEN_DETAIL_RESCAN_A(ZEN_DETAIL_RESCAN_A(        \
+    ZEN_DETAIL_RESCAN_A(__VA_ARGS__))))
+#define ZEN_DETAIL_RESCAN_A(...) ZEN_DETAIL_RESCAN_B(ZEN_DETAIL_RESCAN_B(ZEN_DETAIL_RESCAN_B(      \
+    ZEN_DETAIL_RESCAN_B(__VA_ARGS__))))
+#define ZEN_DETAIL_RESCAN_B(...) ZEN_DETAIL_RESCAN_C(ZEN_DETAIL_RESCAN_C(ZEN_DETAIL_RESCAN_C(      \
+    ZEN_DETAIL_RESCAN_C(__VA_ARGS__))))
+#define ZEN_DETAIL_RESCAN_C(...) ZEN_DETAIL_RESCAN_D(ZEN_DETAIL_RESCAN_D(ZEN_DETAIL_RESCAN_D(      \
+    ZEN_DETAIL_RESCAN_D(__VA_ARGS__))))
+#define ZEN_DETAIL_RESCAN_D(...) __VA_ARGS__
 
 // The two access tags each have two scopes, chosen by whether an argument is given:
 //   field scope, in place of ZEN_FIELD in the registration list:
