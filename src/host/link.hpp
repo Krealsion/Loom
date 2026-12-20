@@ -8,7 +8,8 @@
 // asked with `loom.link.Ask` (zen/bridge/link.hpp). One crossing per ask, under the link's own
 // `attempt` and session `epoch`; the answer is Loom's, spent through the asker's deferred
 // answer (ANS-02). A far frame is read on the host's turn, outside every delivery, so it becomes
-// a `Crossed` the link says to itself. Not authority, not a mirror, not a retry engine.
+// a `Crossed` the link says to itself. Not authority and not a mirror; it tries a lost session
+// again only when its host asks it to (`set_reconnect`), and never retries an ask.
 // docs/reference/bridge.md#the-connecting-side and docs/reference/observation.md#across-a-link
 
 #include <zen/bridge/client.hpp>
@@ -20,6 +21,7 @@
 #include <zen/weave/dispatch_refusal.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -86,11 +88,52 @@ public:
     /// reconnect replaces the session.
     WaitSet wait_set() { return client_ ? client_->wait_set() : WaitSet{}; }
 
+    ~LinkWeave() override { drop_pending(); }
+
+    /// TRY AGAIN BY ITSELF, once the session is closed or lost: on the host's turn, without
+    /// waiting, the first try a second after the loss and each next one twice as long after the
+    /// last, never longer than `every_ms`. A try that has no Welcome within `attempt_ms` is
+    /// given up and the next one waits. A denial is the far host's word, and ends the trying
+    /// until `connect` is asked again. 0, the default, never tries by itself. The link says
+    /// when an admitted session goes and when one is back (`take_news`), and nothing between.
+    void set_reconnect(std::int64_t every_ms, std::int64_t attempt_ms) noexcept {
+        reconnect_ms_ = every_ms > 0 ? every_ms : 0;
+        attempt_ms_ = attempt_ms > 0 ? attempt_ms : 1;
+    }
+    std::int64_t reconnect_ms() const noexcept { return reconnect_ms_; }
+
+    /// What the link has said since the host last asked, one line each, for the host to print.
+    std::vector<std::string> take_news() { return std::exchange(news_, {}); }
+
+    /// Milliseconds until the link has something to do by itself at `now`: a try that is due, an
+    /// attempt's connect to ask about again, or its deadline. Absent when it waits on nothing.
+    std::optional<std::int64_t> due_in_ms(std::chrono::steady_clock::time_point now) const {
+        if (reconnect_ms_ <= 0) {
+            return std::nullopt;
+        }
+        const auto left = [&](std::chrono::steady_clock::time_point at) {
+            return std::max<std::int64_t>(
+                0, std::chrono::duration_cast<std::chrono::milliseconds>(at - now).count());
+        };
+        if (pending_ != kInvalidSocket) {
+            return std::min<std::int64_t>(kConnectPollMs, left(attempt_deadline_));
+        }
+        if (trying_) {
+            return left(attempt_deadline_); // the Welcome itself wakes the wait on the socket
+        }
+        if (waiting_) {
+            return left(next_try_);
+        }
+        return std::nullopt;
+    }
+
     /// OPEN THE SOCKET AND SAY HELLO -- A NEW SESSION, A NEW EPOCH. Bounded: it waits at most
     /// `timeout_ms` for the far host's Welcome or Denied. A failure is a state and a sentence,
     /// never an exception -- the host prints it and keeps running. Every crossing still open on
     /// the session this replaces is told `lost` on the next turn; none is carried over.
     bool connect(int timeout_ms, std::string* why) {
+        drop_pending();
+        trying_ = false;
         end_session("reconnecting: the session this ask went out on was replaced");
         client_.reset();
         ++epoch_;
@@ -138,70 +181,13 @@ public:
     }
 
     /// READ THE SOCKET, once per host turn: every far frame becomes a `Crossed` record the link
-    /// says to itself, acted on when it is delivered.
+    /// says to itself, acted on when it is delivered. Then the link's own trying, when its host
+    /// asked for it (`set_reconnect`).
     void service() {
-        if (!client_ || bus_ == nullptr) {
-            return;
+        read_far();
+        if (reconnect_ms_ > 0) {
+            keep_trying(std::chrono::steady_clock::now());
         }
-        std::vector<BridgeEvent> events;
-        client_->poll(events);
-        for (const BridgeEvent& e : events) {
-            switch (e.kind) {
-            case BridgeEvent::Kind::Welcome:
-                link_state_ = "admitted";
-                break;
-            case BridgeEvent::Kind::Denied:
-                link_state_ = "denied";
-                detail_ = e.reason;
-                end_session("denied: " + e.reason);
-                break;
-            case BridgeEvent::Kind::Delivered: {
-                link::FarWord w;
-                w.attempt = static_cast<std::int64_t>(e.correlation);
-                w.far_sender = static_cast<std::int64_t>(e.sender);
-                w.far_role = e.authored_role;
-                loom::Unverified u = loom::parse(e.payload);
-                w.shape = u.claimed_name();
-                w.version = static_cast<std::int64_t>(u.claimed_version());
-                w.payload.assign(e.payload.begin(), e.payload.end());
-                link::Frame f;
-                if (e.dispatch_refused) {
-                    f.is.emplace<link::kFrameDispatchRefused>(std::move(w));
-                } else if (e.answers_ask) {
-                    f.is.emplace<link::kFrameAnswer>(std::move(w));
-                } else {
-                    f.is.emplace<link::kFrameMessage>(std::move(w));
-                }
-                tell_self(record(std::move(f)));
-                break;
-            }
-            case BridgeEvent::Kind::SendRefused: {
-                link::Frame f;
-                f.is = link::SendRefused{static_cast<std::int64_t>(e.correlation), e.reason};
-                tell_self(record(std::move(f)));
-                break;
-            }
-            case BridgeEvent::Kind::Settled: {
-                link::Frame f;
-                f.is = link::Settled{static_cast<std::int64_t>(e.correlation)};
-                tell_self(record(std::move(f)));
-                break;
-            }
-            case BridgeEvent::Kind::Disconnected:
-                if (link_state_ == "admitted" || link_state_ == "connecting") {
-                    link_state_ = "lost";
-                    detail_ = "the far host closed the connection";
-                }
-                end_session(detail_.empty() ? std::string("the link closed") : detail_);
-                break;
-            case BridgeEvent::Kind::Weaves:
-            case BridgeEvent::Kind::Schema:
-            case BridgeEvent::Kind::SchemaNone:
-            case BridgeEvent::Kind::Tap:
-                break; // a link keeps no far registry and is given no tap
-            }
-        }
-        retire_departed();
     }
 
     // ---- the doors ------------------------------------------------------------------------
@@ -553,6 +539,203 @@ private:
         return x;
     }
 
+    /// READ THE SOCKET: every far frame becomes a `Crossed` record the link says to itself.
+    void read_far() {
+        if (!client_ || bus_ == nullptr) {
+            return;
+        }
+        std::vector<BridgeEvent> events;
+        client_->poll(events);
+        for (const BridgeEvent& e : events) {
+            switch (e.kind) {
+            case BridgeEvent::Kind::Welcome:
+                link_state_ = "admitted";
+                break;
+            case BridgeEvent::Kind::Denied:
+                link_state_ = "denied";
+                detail_ = e.reason;
+                end_session("denied: " + e.reason);
+                break;
+            case BridgeEvent::Kind::Delivered: {
+                link::FarWord w;
+                w.attempt = static_cast<std::int64_t>(e.correlation);
+                w.far_sender = static_cast<std::int64_t>(e.sender);
+                w.far_role = e.authored_role;
+                loom::Unverified u = loom::parse(e.payload);
+                w.shape = u.claimed_name();
+                w.version = static_cast<std::int64_t>(u.claimed_version());
+                w.payload.assign(e.payload.begin(), e.payload.end());
+                link::Frame f;
+                if (e.dispatch_refused) {
+                    f.is.emplace<link::kFrameDispatchRefused>(std::move(w));
+                } else if (e.answers_ask) {
+                    f.is.emplace<link::kFrameAnswer>(std::move(w));
+                } else {
+                    f.is.emplace<link::kFrameMessage>(std::move(w));
+                }
+                tell_self(record(std::move(f)));
+                break;
+            }
+            case BridgeEvent::Kind::SendRefused: {
+                link::Frame f;
+                f.is = link::SendRefused{static_cast<std::int64_t>(e.correlation), e.reason};
+                tell_self(record(std::move(f)));
+                break;
+            }
+            case BridgeEvent::Kind::Settled: {
+                link::Frame f;
+                f.is = link::Settled{static_cast<std::int64_t>(e.correlation)};
+                tell_self(record(std::move(f)));
+                break;
+            }
+            case BridgeEvent::Kind::Disconnected:
+                if (link_state_ == "admitted" || link_state_ == "connecting") {
+                    link_state_ = "lost";
+                    detail_ = "the far host closed the connection";
+                }
+                end_session(detail_.empty() ? std::string("the link closed") : detail_);
+                break;
+            case BridgeEvent::Kind::Weaves:
+            case BridgeEvent::Kind::Schema:
+            case BridgeEvent::Kind::SchemaNone:
+            case BridgeEvent::Kind::Tap:
+                break; // a link keeps no far registry and is given no tap
+            }
+        }
+        retire_departed();
+    }
+
+    static constexpr std::int64_t kConnectPollMs = 20; ///< how often a connect under way is asked
+
+    void drop_pending() noexcept {
+        if (pending_ != kInvalidSocket) {
+            bridge_close(pending_);
+            pending_ = kInvalidSocket;
+        }
+    }
+
+    void say(const std::string& words) {
+        news_.push_back("  link " + name_ + " -> " + endpoint_ + ": " + words);
+    }
+
+    /// The next try, after a loss or a failed try: a second, doubled at each failure, at most the
+    /// interval the host named.
+    void schedule(std::chrono::steady_clock::time_point now) {
+        const int doublings = std::min(tries_, 20);
+        const std::int64_t backoff = std::min<std::int64_t>(reconnect_ms_, 1000LL << doublings);
+        next_try_ = now + std::chrono::milliseconds(backoff);
+        waiting_ = true;
+    }
+
+    void failed_try(std::chrono::steady_clock::time_point now, const std::string& state,
+                    std::string why) {
+        drop_pending();
+        client_.reset();
+        trying_ = false;
+        link_state_ = state;
+        detail_ = std::move(why);
+        schedule(now);
+    }
+
+    /// THE LINK'S OWN TRYING, once a turn (`set_reconnect`). Nothing here waits: a connect under
+    /// way is asked whether it is made, and a Hello's answer arrives as any far frame does.
+    void keep_trying(std::chrono::steady_clock::time_point now) {
+        if (pending_ != kInvalidSocket) {
+            std::string err;
+            switch (bridge_connect_tcp_progress(pending_, &err)) {
+            case ConnectProgress::Pending:
+                if (now >= attempt_deadline_) {
+                    failed_try(now, "closed", "no connection to " + endpoint_ + " within " +
+                                                  std::to_string(attempt_ms_) + " ms");
+                }
+                return;
+            case ConnectProgress::Failed:
+                failed_try(now, "closed", "connect " + endpoint_ + " failed: " + err);
+                return;
+            case ConnectProgress::Connected: {
+                const socket_t sock = pending_;
+                pending_ = kInvalidSocket;
+                client_ = std::make_unique<BridgeClient>(sock);
+                if (!client_->hello(identity_, credential_)) {
+                    failed_try(now, "lost", "the connection closed before Hello");
+                }
+                return;
+            }
+            }
+        }
+        if (link_state_ == "admitted") {
+            if (trying_) {
+                say("admitted again as '" + established_name() + "' (session " +
+                    std::to_string(session()) + ", after " + std::to_string(tries_) +
+                    (tries_ == 1 ? " try" : " tries") +
+                    "); what was open on the old session was told lost");
+            }
+            trying_ = false;
+            waiting_ = false;
+            was_admitted_ = true;
+            return;
+        }
+        if (link_state_ == "denied") {
+            if (trying_ || waiting_) {
+                say("denied -- " + detail_ + "; not tried again ('links connect " + name_ +
+                    "' does)");
+            }
+            client_.reset();
+            trying_ = false;
+            waiting_ = false;
+            return;
+        }
+        if (trying_) {
+            if (link_state_ == "connecting" && now < attempt_deadline_) {
+                return; // the Hello went; its answer is read as a far frame
+            }
+            failed_try(now, link_state_ == "connecting" ? "lost" : link_state_,
+                       link_state_ == "connecting"
+                           ? "no answer from the far host within " + std::to_string(attempt_ms_) +
+                                 " ms"
+                           : detail_);
+            return;
+        }
+        if (link_state_ != "closed" && link_state_ != "lost") {
+            return; // a session `connect` left waiting on the far host's decision
+        }
+        if (!waiting_) {
+            // Gone: said once when an admitted session went, and the trying begins. A link that
+            // never got in was said at the host's boot or by `links connect`.
+            if (was_admitted_) {
+                say(link_state_ + " -- " + detail_ + "; trying again by itself, at most every " +
+                    std::to_string(reconnect_ms_ / 1000) + " s");
+            }
+            tries_ = 0;
+            schedule(now);
+            return;
+        }
+        if (now < next_try_) {
+            return;
+        }
+        ++tries_;
+        end_session("reconnecting: the session this ask went out on was replaced");
+        client_.reset();
+        ++epoch_;
+        std::string host = "127.0.0.1";
+        std::uint16_t port = 0;
+        if (!split_endpoint(endpoint_, &host, &port)) {
+            failed_try(now, "closed", "endpoint '" + endpoint_ + "' is not host:port");
+            return;
+        }
+        std::string err;
+        pending_ = bridge_connect_tcp_begin(host, port, &err);
+        if (pending_ == kInvalidSocket) {
+            failed_try(now, "closed", "connect " + endpoint_ + " failed: " + err);
+            return;
+        }
+        trying_ = true;
+        waiting_ = false;
+        link_state_ = "connecting";
+        detail_.clear();
+        attempt_deadline_ = now + std::chrono::milliseconds(attempt_ms_);
+    }
+
     /// Said by the link to itself, from outside any delivery (the host's turn).
     void tell_self(link::Crossed x) {
         (void)bus_->send_as(this->self_, this->self_,
@@ -892,6 +1075,18 @@ private:
     std::uint64_t next_attempt_ = 0; ///< the last attempt minted; never reused
     std::uint64_t epoch_ = 0;        ///< sessions opened; 0 before the first
     std::uint64_t ended_epoch_ = 0;  ///< the last epoch told `ended`
+
+    // The link's own trying (`set_reconnect`).
+    std::int64_t reconnect_ms_ = 0; ///< the longest wait between tries; 0: never by itself
+    std::int64_t attempt_ms_ = 1;   ///< how long one try waits for its connect and its Welcome
+    bool waiting_ = false;          ///< down, the next try due at `next_try_`
+    bool trying_ = false;           ///< a try under way, given up at `attempt_deadline_`
+    bool was_admitted_ = false;     ///< a session was admitted once, so its loss is said
+    int tries_ = 0;                 ///< tries since the session went
+    socket_t pending_ = kInvalidSocket; ///< a try's connect, not yet made
+    std::chrono::steady_clock::time_point next_try_{};
+    std::chrono::steady_clock::time_point attempt_deadline_{};
+    std::vector<std::string> news_; ///< what the link has said, for the host to print
 };
 
 } // namespace loom::host

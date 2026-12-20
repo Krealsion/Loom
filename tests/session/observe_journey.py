@@ -26,7 +26,9 @@ goes without releasing -- stopped outright with its producer silent, or exiting 
 full, more times than the far relay's allowance for one session -- is released by the link on the
 host's own turn, and a fresh run still subscribes; and when the far host dies the link says so
 (`lost`), and a new session after it is a new epoch and a new relay lifetime -- nothing of the
-old one continues. Exit 0 only when every check held.
+old one continues. The second link (`reconnect`) tries again by itself while the far host is down,
+the host answering throughout, and is admitted again once it is back, while the first waits for
+`links connect`; it says when it went and when it came back. Exit 0 only when every check held.
 """
 
 import argparse
@@ -104,7 +106,8 @@ def main():
                    "links": [{"name": "far", "connect": "127.0.0.1:%d" % port,
                               "identity": "journey", "credential": "agent-cred"},
                              {"name": "other", "connect": "127.0.0.1:%d" % port,
-                              "identity": "journey-other", "credential": "other-cred"}],
+                              "identity": "journey-other", "credential": "other-cred",
+                              "reconnect": "1"}],
                    "history": {"log": "session.log", "recent": "4096"}}, f, indent=1)
     with open(os.path.join(session_dir, "loom-tools.json"), "w", encoding="utf-8") as f:
         json.dump({"python": sys.executable, "runtime": args.runtime,
@@ -392,7 +395,32 @@ def main():
               "run does not claim to know what was said after", until(lambda: far.poll() is not None,
                                                                      30, "the far host to end") and
               took and took[0]["kind"] == "ended" and took[0]["how"] == "lost", took)
+    # ---- R17 a link with `reconnect` tries again by itself, the host's turn never held ------
+    # While the far host is down the second link tries again and again; each try is begun on the
+    # host's turn and waits on nothing, so the session door answers throughout.
+    def said(text):
+        with open(os.path.join(session_dir, "host.log"), "rb") as f:
+            return text in f.read().decode("utf-8", "replace")
+
+    slowest = 0.0
+    down_until = time.time() + 5
+    while time.time() < down_until:
+        t0 = time.time()
+        links()
+        slowest = max(slowest, time.time() - t0)
+        time.sleep(0.1)
+    check("R17 while the far host is down, the link that tries again by itself said it went, and "
+          "the host answered every ask of its session door within a second meanwhile",
+          said("link other -> 127.0.0.1:%d: lost -- " % port) and slowest < 1.0,
+          ("slowest answer %.2f s" % slowest, links()))
     far2, port2 = start_far(port)
+    check("R18 once the far host is back, the link with `reconnect` is admitted again by itself "
+          "and says so, while the one without it waits for `links connect`",
+          until(lambda: links().get("other") == "admitted", 30, "the link to find the far host") and
+          links().get("far") != "admitted" and
+          until(lambda: said("link other -> 127.0.0.1:%d: admitted again as 'other'" %
+                             port), 10, "the host to say the link is back"),
+          links())
     host.stdin.write(b"links connect far\n")
     host.stdin.flush()
     until(lambda: links().get("far") == "admitted", 60, "the link to reconnect")

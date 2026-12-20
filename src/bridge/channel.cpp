@@ -324,6 +324,92 @@ socket_t bridge_connect_tcp(const std::string& host, std::uint16_t port, std::st
     return s;
 }
 
+socket_t bridge_connect_tcp_begin(const std::string& host, std::uint16_t port, std::string* err) {
+    if (!bridge_net_init(err)) {
+        return kInvalidSocket;
+    }
+    const socket_t s = static_cast<socket_t>(::socket(AF_INET, SOCK_STREAM, 0));
+    if (s == kInvalidSocket) {
+        set_err(err, "socket(AF_INET) failed");
+        return kInvalidSocket;
+    }
+    set_cloexec(s);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    if (::inet_pton(AF_INET, host.c_str(), &addr.sin_addr) != 1) {
+        set_err(err, "inet_pton: bad host address");
+        bridge_close(s);
+        return kInvalidSocket;
+    }
+    set_nonblocking(s);
+    if (::connect(native(s), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+#ifdef _WIN32
+        const bool under_way = WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+        const bool under_way = errno == EINPROGRESS || errno == EINTR;
+#endif
+        if (!under_way) {
+            set_err(err, "connect failed (is the bridge listening on that 127.0.0.1 port?)");
+            bridge_close(s);
+            return kInvalidSocket;
+        }
+    }
+    return s;
+}
+
+ConnectProgress bridge_connect_tcp_progress(socket_t sock, std::string* err) {
+    // Asked with no wait. Windows says a refused connect in the exception set, POSIX as a
+    // writable socket whose SO_ERROR names it.
+#ifdef _WIN32
+    fd_set writable;
+    fd_set failed;
+    FD_ZERO(&writable);
+    FD_ZERO(&failed);
+    FD_SET(native(sock), &writable);
+    FD_SET(native(sock), &failed);
+    timeval none{0, 0};
+    const int n = ::select(0, nullptr, &writable, &failed, &none);
+    if (n < 0) {
+        set_err(err, "select on a connecting socket failed");
+        return ConnectProgress::Failed;
+    }
+    if (n == 0) {
+        return ConnectProgress::Pending;
+    }
+    const bool refused = FD_ISSET(native(sock), &failed) != 0;
+#else
+    pollfd p{};
+    p.fd = sock;
+    p.events = POLLOUT;
+    const int n = ::poll(&p, 1, 0);
+    if (n < 0) {
+        if (errno == EINTR) {
+            return ConnectProgress::Pending;
+        }
+        set_err(err, "poll on a connecting socket failed");
+        return ConnectProgress::Failed;
+    }
+    if (n == 0) {
+        return ConnectProgress::Pending;
+    }
+    const bool refused = (p.revents & (POLLERR | POLLHUP)) != 0;
+#endif
+    int code = 0;
+#ifdef _WIN32
+    int len = static_cast<int>(sizeof(code));
+    (void)::getsockopt(native(sock), SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&code), &len);
+#else
+    socklen_t len = sizeof(code);
+    (void)::getsockopt(sock, SOL_SOCKET, SO_ERROR, &code, &len);
+#endif
+    if (refused || code != 0) {
+        set_err(err, "connect failed (is the bridge listening on that 127.0.0.1 port?)");
+        return ConnectProgress::Failed;
+    }
+    return ConnectProgress::Connected;
+}
+
 #ifndef _WIN32
 
 socket_t bridge_listen_unix(const std::string& path, std::string* err) {

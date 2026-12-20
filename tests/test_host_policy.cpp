@@ -364,6 +364,7 @@ TEST_CASE("a plan's links and history read back whole, and a bare plan has none 
     CHECK(plan.links[0].connect == "127.0.0.1:7654");
     CHECK(plan.links[0].identity == "agent");
     CHECK(plan.links[0].credential == "open-sesame");
+    CHECK(plan.links[0].reconnect == 0); // no `reconnect`: tried at boot and at `links connect`
     CHECK(plan.history.log == "run.log");
     CHECK(plan.history.recent == 64);
     CHECK(plan.history.keep_refusals);
@@ -385,6 +386,29 @@ TEST_CASE("a plan's links and history read back whole, and a bare plan has none 
     CHECK(none.history.log.empty());
     CHECK(none.history.retain.empty());
     CHECK(none.history.keep.empty());
+}
+
+TEST_CASE("a link's reconnect reads back in seconds, and one past 0 to 3600 is refused by name") {
+    std::string why;
+    Scratch f("link-reconnect");
+    f.write(R"({"boot":[],"links":[{"name":"workshop","connect":"127.0.0.1:7654",)"
+            R"("reconnect":"5"},{"name":"desk","connect":"127.0.0.1:7655","reconnect":"3600"}]})");
+    BootPlan plan;
+    REQUIRE_MESSAGE(read_boot_plan(f.path, &plan, &why), why);
+    REQUIRE(plan.links.size() == 2);
+    CHECK(plan.links[0].reconnect == 5);
+    CHECK(plan.links[1].reconnect == 3600);
+
+    for (const char* bad : {"-1", "3601"}) {
+        CAPTURE(bad);
+        Scratch g("link-reconnect-bad");
+        g.write(std::string(R"({"boot":[],"links":[{"name":"workshop",)") +
+                R"("connect":"127.0.0.1:7654","reconnect":")" + bad + R"("}]})");
+        BootPlan refused;
+        CHECK_FALSE(read_boot_plan(g.path, &refused, &why));
+        CHECK(why.find("link 'workshop'") != std::string::npos);
+        CHECK(why.find("0 (never) to 3600") != std::string::npos);
+    }
 }
 
 TEST_CASE("a link without a destination, or two links with one name, is refused by name") {

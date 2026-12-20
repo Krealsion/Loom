@@ -57,7 +57,7 @@ capabilities       kernel    4
 isolation          posix     40
 policy             posix     24
 
-host_policy        portable  38
+host_policy        portable  39
 host_input         portable  13
 host_reactor       portable  21
 turn               portable  3

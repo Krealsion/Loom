@@ -53,6 +53,10 @@ struct LinkEntry {
     std::string connect;    ///< host:port
     std::string identity;   ///< the name this host CLAIMS; the far host may establish another
     std::string credential; ///< presented at Hello; a passphrase, a token, or nothing
+    /// Seconds between tries to connect again once the link is closed or lost; 0, the default,
+    /// tries only at boot and at `links connect`. A far host that restarts is then found again
+    /// by itself, and each loss and each return is said.
+    std::int64_t reconnect = 0;
 };
 
 /// ONE RETENTION RULE FOR THE HOST'S WORKING MEMORY, as `loom::RetentionRule` spells it: how

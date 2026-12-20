@@ -118,6 +118,18 @@ socket_t bridge_connect_unix(const std::string& path, std::string* err);
 /// Returns a connected, non-blocking socket or kInvalidSocket (+ sets *err).
 socket_t bridge_connect_tcp(const std::string& host, std::uint16_t port, std::string* err);
 
+/// Where a connect begun by `bridge_connect_tcp_begin` stands.
+enum class ConnectProgress { Pending, Connected, Failed };
+
+/// Begin connecting to AF_INET `host`:`port` without waiting: a non-blocking socket whose connect
+/// is under way or already made, for `bridge_connect_tcp_progress` to ask about; kInvalidSocket
+/// (+ sets *err) when it could not even begin.
+socket_t bridge_connect_tcp_begin(const std::string& host, std::uint16_t port, std::string* err);
+
+/// Whether the connect `bridge_connect_tcp_begin` began has been made, without waiting. `Failed`
+/// sets *err; the socket is the caller's to close either way.
+ConnectProgress bridge_connect_tcp_progress(socket_t sock, std::string* err);
+
 /// The far end of a connected socket as text ("127.0.0.1:51234", "unix"), or empty when the
 /// platform will not say. A fact about the socket for an inventory to show; never an identity.
 std::string bridge_peer_name(socket_t sock);

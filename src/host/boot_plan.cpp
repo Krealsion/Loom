@@ -34,11 +34,12 @@ std::shared_ptr<const loom::Schema> boot_entry_schema() {
 }
 
 std::shared_ptr<const loom::Schema> link_entry_schema() {
-    static const auto s = loom::SchemaBuilder("zen.HostLinkEntry", 1)
+    static const auto s = loom::SchemaBuilder("zen.HostLinkEntry", 2)
                               .field("name", loom::Kind::Text)
                               .field("connect", loom::Kind::Text)
                               .field("identity", loom::Kind::Text, /*required=*/false)
                               .field("credential", loom::Kind::Text, /*required=*/false)
+                              .field("reconnect", loom::Kind::Int, /*required=*/false)
                               .build();
     return s;
 }
@@ -178,8 +179,14 @@ bool read_boot_plan(const std::string& path, BootPlan* out, std::string* error) 
             link.connect = e.get("connect")->as_text();
             link.identity = text_or(e, "identity", "");
             link.credential = text_or(e, "credential", "");
+            link.reconnect = int_or(e, "reconnect", 0);
             if (link.name.empty() || link.connect.empty()) {
                 *error = "boot plan '" + path + "': every link needs a non-empty name and connect";
+                return false;
+            }
+            if (link.reconnect < 0 || link.reconnect > 3600) {
+                *error = "boot plan '" + path + "': link '" + link.name +
+                         "': reconnect is seconds between tries, 0 (never) to 3600";
                 return false;
             }
             for (const LinkEntry& other : out->links) {

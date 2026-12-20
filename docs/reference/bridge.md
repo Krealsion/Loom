@@ -220,6 +220,19 @@ link acts on (only its own record acts). The supplied host mounts one such link
 per `links` row of its boot plan
 ([running-loom § 10](../guides/running-loom.md#10-link-to-another-host)).
 
+**A link that tries again by itself.** `LinkWeave::connect(ms)` waits for its answer, as a host's
+boot and a person's `links connect` do. `LinkWeave::set_reconnect(every_ms, attempt_ms)` has the
+link try again on its own once its session is closed or lost, from its `service()` on the host's
+turn, waiting on nothing: the connect is begun without blocking
+(`bridge_connect_tcp_begin`, `bridge_connect_tcp_progress`), the Hello sent once it is made, and
+the far host's answer read as any far frame is. A try with no Welcome within `attempt_ms` is
+given up. The first try comes a second after the loss and each next one twice as long after the
+last, never longer than `every_ms`; a denial ends the trying. `due_in_ms(now)` is how long the
+host may rest before the link has something to do, and `take_news()` is what it said: a session
+lost, one back, a denial. A session found so is a new one with a new `epoch`, and what was open on
+the old one is told `lost`, as after any reconnect. The supplied host turns it on for a `links`
+row with `reconnect` (`zen.HostLinkEntry` v2).
+
 **An asker that does not speak the canonical binary** — a Python worker over a compat session —
 may put Zen's JSON envelope in `loom.link.Ask.payload`. The link admits it through **this** bus's
 gate against the shape this host resolves and puts the admitted value's canonical bytes on the
