@@ -608,6 +608,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 if(MINGW)
     target_link_options(zen-c PRIVATE "LINKER:--output-def,$<TARGET_FILE_DIR:zen-c>/loom-c.def")
+    add_custom_command(TARGET zen-c POST_BUILD
+        COMMAND ${CMAKE_COMMAND} "-DLOOM_DEF=$<TARGET_FILE_DIR:zen-c>/loom-c.def"
+                "-DLOOM_DLL=$<TARGET_FILE_NAME:zen-c>" -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/loom-c-def.cmake
+        VERBATIM)
 endif()
 add_library(loom::c ALIAS zen-c)
 loom_weave_build_contract(zen-c)
