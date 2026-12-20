@@ -1186,7 +1186,9 @@ if(zen_weave_targets OR TARGET zen_test_contract_applied OR TARGET zen_test_cont
             "${t}|$<TARGET_FILE:${t}>|${zen_contract_kind}|${zen_contract_verdict}|"
             "$<JOIN:$<TARGET_PROPERTY:${t},COMPILE_OPTIONS>,+>\n")
     endforeach()
-    file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/weave_contract_manifest.txt
+    # One manifest a configuration: the rows name built files, whose paths a multi-config generator
+    # (Visual Studio, Ninja Multi-Config) makes different in each.
+    file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/weave_contract_manifest-$<CONFIG>.txt
          CONTENT "${zen_contract_rows}")
 
     # binutils is the authority on a symbol's binding; llvm-nm answers identically.
@@ -1206,7 +1208,7 @@ if(zen_weave_targets OR TARGET zen_test_contract_applied OR TARGET zen_test_cont
     endif()
 
     add_test(NAME weave_contract COMMAND ${CMAKE_COMMAND}
-        -DZEN_MANIFEST=${CMAKE_CURRENT_BINARY_DIR}/weave_contract_manifest.txt
+        -DZEN_MANIFEST=${CMAKE_CURRENT_BINARY_DIR}/weave_contract_manifest-$<CONFIG>.txt
         -DZEN_HOST_EXE=$<TARGET_FILE:zen-tests>
         "-DZEN_HOST_OPTIONS=$<JOIN:$<TARGET_PROPERTY:zen-tests,COMPILE_OPTIONS>,+>"
         -DZEN_BYPASS_LIB=$<TARGET_FILE:zen_test_contract_bypass>
@@ -1221,7 +1223,7 @@ if(zen_weave_targets OR TARGET zen_test_contract_applied OR TARGET zen_test_cont
     # ever looking at it.
     add_test(NAME weave_population COMMAND ${CMAKE_COMMAND}
         -DZEN_REQUIRED=${CMAKE_CURRENT_BINARY_DIR}/weave_population_required.txt
-        -DZEN_CONTRACTED=${CMAKE_CURRENT_BINARY_DIR}/weave_contract_manifest.txt
+        -DZEN_CONTRACTED=${CMAKE_CURRENT_BINARY_DIR}/weave_contract_manifest-$<CONFIG>.txt
         -P ${CMAKE_CURRENT_SOURCE_DIR}/check_weave_population.cmake)
 
     # The half of the host-process lane that needs loadable artifacts: attribution,
