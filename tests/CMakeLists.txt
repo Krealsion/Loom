@@ -32,6 +32,7 @@ set(ZEN_TEST_SOURCES_PORTABLE
     test_harness.cpp
     test_breathing.cpp
     test_schema_codec.cpp
+    test_c_door.cpp
     test_weave_shape.cpp
     test_weave.cpp
     test_ask_book.cpp
@@ -313,6 +314,29 @@ target_link_libraries(zen-tests
 if(TARGET zen-kernel)
     target_link_libraries(zen-tests PRIVATE zen-kernel)
 endif()
+
+# ---- The C door (include/zen/c/loom.h) --------------------------------------------------
+# The suite `c_door` reaches it from C++ against the core this binary links; `c_door_from_c` is a
+# program written in C and compiled as C99, which proves the installed header is C and the library
+# links from C. On Windows the door's DLL is put beside each, where the loader looks first.
+enable_language(C)
+target_link_libraries(zen-tests PRIVATE zen-c)
+add_executable(zen-c-door-from-c c_door/from_c.c)
+set_target_properties(zen-c-door-from-c PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON
+                                                   C_EXTENSIONS OFF)
+target_compile_options(zen-c-door-from-c PRIVATE
+    $<$<C_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -Wconversion -Werror>
+    $<$<C_COMPILER_ID:MSVC>:/W4 /WX>)
+target_link_libraries(zen-c-door-from-c PRIVATE zen-c zen-sanitize)
+add_test(NAME c_door_from_c COMMAND zen-c-door-from-c)
+if(WIN32)
+    foreach(zen_c_user IN ITEMS zen-tests zen-c-door-from-c)
+        add_custom_command(TARGET ${zen_c_user} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:zen-c>
+                    $<TARGET_FILE_DIR:${zen_c_user}>)
+    endforeach()
+endif()
+
 if(NOT WIN32)
     target_link_libraries(zen-tests PRIVATE zen-isolation)
 else()
