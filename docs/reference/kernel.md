@@ -186,13 +186,17 @@ the giver each moved envelope is decided as refused `NoSuchTarget` in the words 
 N as 'name'", in the journal and on the tap, so a ticket for it says where it went, and the
 history keeps the words. For a copy each ordinary waiting envelope is duplicated for the copy the
 same way, and the original keeps its own; notices and answers are about the original's own
-conversations, and are not duplicated. `Kernel::given_away()` on the giver keeps, for each of the
-last `Kernel::kMaxGivenAwayKept` hand-overs, the weave's name, the kind, the adopter's identity
-and the seqs of those envelopes on the giver's bus, moved or duplicated, in their order.
+conversations, and are not duplicated. Moved or duplicated, they are the host's own sends here,
+so together they count toward the bounds on the host's waiting speech
+(`Switchboard::kMaxPendingPerSender`, with its cells and bytes): one past them is refused
+`PendingPerSender` on this bus's tap, though the giver logged it moved. `Kernel::given_away()` on
+the giver keeps, for each of the last `Kernel::kMaxGivenAwayKept` hand-overs, the weave's name,
+the kind, the adopter's identity and the seqs of those envelopes on the giver's bus, moved or
+duplicated, in their order.
 
 **Asks, each ending once**
-([ANS-08](../laws/answer-authority-laws.md#ans-08--an-ask-is-told-its-end)). `zen.AskEnded` names no reason for a move, so it says `RespondentRemoved`, and the giver's
-journal says "moved".
+([ANS-08](../laws/answer-authority-laws.md#ans-08--an-ask-is-told-its-end)). `zen.AskEnded` names
+no reason for a move, so it says `RespondentRemoved`, and the giver's journal says "moved".
 
 - An ask waiting for the weave reaches it here as a plain send, with no right to an answer, and
   its asker on the giver is told it ended.
