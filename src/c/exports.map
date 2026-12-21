@@ -1,0 +1,8 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright (c) 2026 Joshua DeMoss */
+/* What the C door exports on ELF: its loom_* functions and nothing else, so no symbol of the
+   core or the C++ runtime inside it is reached, or interposed, from another image (DOOR-01). */
+{
+    global: loom_*;
+    local: *;
+};

@@ -35,6 +35,7 @@ serious playground for building and sharing software ([zen-vision.md](zen-vision
 | `zen-switchboard` | the in-process message bus: gated delivery, grants, lifecycle, prepared replacement of a running service |
 | `zen-kernel` | weaves loaded from shared libraries across a C ABI (version **<!-- value ZEN_ABI_VERSION -->17<!-- /value -->**), reloaded in place, or prepared as sealed candidates before they take over. A loaded library shares the host's address space and is trusted at that level ([why](docs/guides/dynamic-weaves.md#what-loading-it-in-process-means)) |
 | `include/zen/weave/` | the authoring layer: `ZEN_SHAPE`, `WeaveBase`, `Mail`, `mount` |
+| `loom::c` | the C door: the core's schemas, values, serialization and gate, and the weave codecs, from C and any language that calls C, so a weave can be written in another language ([the C door](docs/reference/c-door.md)) |
 | `include/zen/host/` | host wiring: lifecycle authority, `loom::PreparedReplacement` |
 | isolation · console · bridge | the operating-system sandbox (Linux) · the weaver's console · the crossing between two hosts. The bridge **does not authenticate**: a connection acts on nothing until the host's admission policy answers it, and under the weaver policy, reaching the socket is enough ([bridge](docs/reference/bridge.md)) |
 

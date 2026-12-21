@@ -58,6 +58,10 @@ In the library source, after the class from
 ZEN_EXPORT_WEAVE(Responder)   // writes the whole C-ABI descriptor for you
 ```
 
+A weave written in another language writes the same descriptor by hand, and reads, writes and
+checks every value through [the C door](../reference/c-door.md), Loom's core from C: the host
+cannot tell the two apart, and holds both to one gate.
+
 ## Build it
 
 A weave is a shared library linking `loom::switchboard` and `loom::core` — the

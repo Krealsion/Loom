@@ -361,8 +361,9 @@ jobs:
           fi
           echo "Clang using GCC install ${gcc_install}"
           cmake -S . -B build-clang -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang \
             -DCMAKE_CXX_FLAGS="--gcc-install-dir=${gcc_install}" \
+            -DCMAKE_C_FLAGS="--gcc-install-dir=${gcc_install}" \
             -DCMAKE_EXE_LINKER_FLAGS="--gcc-install-dir=${gcc_install}" \
             -DCMAKE_SHARED_LINKER_FLAGS="--gcc-install-dir=${gcc_install}" \
             -DCMAKE_MODULE_LINKER_FLAGS="--gcc-install-dir=${gcc_install}"

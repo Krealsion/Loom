@@ -173,15 +173,17 @@ endfunction()
 #   out_exempt  the targets that carried a written exemption, for the same reason
 function(zen_required_weave_population out_rows out_weaves out_exempt)
     get_property(dir_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
-    # ...AND THE LOADABLE WEAVES LOOM ITSELF SHIPS, declared at the top level (the run manager,
-    # `loom-runs`). A weave built beside the suite is still a weave, and an artifact this project
-    # INSTALLS is the last one that may quietly lose the contract. Its own statics join the
-    # population through the same closure walk below.
+    # ...AND THE LOADABLE IMAGES LOOM ITSELF SHIPS, declared at the top level (the run manager,
+    # `loom-runs`, and the C door a weave in another language loads beside it). A weave built beside
+    # the suite is still a weave, and an artifact this project INSTALLS is the last one that may
+    # quietly lose the contract. Its own statics join the population through the same closure walk
+    # below. They join where this configuration has a kernel to load a weave, as every fixture in
+    # tests/ does: with none, no weave is loaded, and `weave_contract` is declared absent.
     get_property(top_targets DIRECTORY ${CMAKE_SOURCE_DIR} PROPERTY BUILDSYSTEM_TARGETS)
     set(shipped "")
     foreach(target IN LISTS top_targets)
         get_target_property(kind "${target}" TYPE)
-        if(kind STREQUAL "SHARED_LIBRARY" OR kind STREQUAL "MODULE_LIBRARY")
+        if(TARGET zen-kernel AND (kind STREQUAL "SHARED_LIBRARY" OR kind STREQUAL "MODULE_LIBRARY"))
             list(APPEND dir_targets "${target}")
             list(APPEND shipped "${target}")
         endif()

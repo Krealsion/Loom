@@ -97,6 +97,19 @@ target_link_libraries(witness-bridge PRIVATE loom::bridge loom::switchboard loom
 add_executable(witness-decode stranger_decode.cpp)
 target_link_libraries(witness-decode PRIVATE loom::core)
 
+# ---- 2f. the C door, reached the way a program in another language reaches it -------------
+# A program written in C and compiled as C99, linking loom::c and nothing else: the suite's own
+# program (tests/c_door/from_c.c), here built from the package alone. On Windows the door's DLL is
+# put beside it, where the loader looks first.
+enable_language(C)
+add_executable(witness-door ${CMAKE_CURRENT_SOURCE_DIR}/../c_door/from_c.c)
+target_link_libraries(witness-door PRIVATE loom::c)
+if(WIN32)
+    add_custom_command(TARGET witness-door POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:loom::c>
+                $<TARGET_FILE_DIR:witness-door>)
+endif()
+
 # ---- 2e. the deciding half, reached the way a second host reaches it ----------------------
 # Links loom::host-policy, loom::switchboard and loom::core: the authority store, its warden and
 # the `authority` command, and no console. Where the install has a kernel, the load half below adds

@@ -23,6 +23,7 @@ host_terminal_weaves         kernel
 empty_population_refused     portable
 empty_population_says_so     portable
 population                   portable
+c_door_from_c                portable
 doc_links                    portable
 doc_names                    portable
 source_comments              portable

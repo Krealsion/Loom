@@ -580,13 +580,50 @@ target_link_libraries(zen-weave-host
     PRIVATE zen-warnings zen-sanitize ${CMAKE_DL_LIBS})
 endif() # NOT WIN32 (zen-weave-host)
 
+# ---- The C door (include/zen/c/loom.h) --------------------------------------------------------
+# The core reached from C and from any language that calls C. A shared library, so a weave in
+# another language links it as it links any C library: its copy of the core is inside it, and on
+# Windows its C++ runtime too (KERN-05). Its loom_* functions are all it exports (DOOR-01), on ELF
+# by its version script, so no symbol inside it binds to another image's copy. On MinGW-w64 its
+# exports are also written as a module definition, from which a linker of the MSVC ABI makes the
+# import library it reads (docs/reference/c-door.md#linking-the-door).
+add_library(zen-c SHARED src/c/loom_c.cpp)
+set_target_properties(zen-c PROPERTIES
+    OUTPUT_NAME loom-c
+    C_VISIBILITY_PRESET hidden
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON)
+if(WIN32)
+    set_target_properties(zen-c PROPERTIES PREFIX "") # loom-c.dll from either toolchain
+endif()
+target_include_directories(zen-c
+    PUBLIC  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+            $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+target_link_libraries(zen-c PRIVATE loom zen-switchboard zen-warnings zen-sanitize)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_options(zen-c PRIVATE
+        "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/c/exports.map")
+    set_property(TARGET zen-c APPEND PROPERTY LINK_DEPENDS
+                 ${CMAKE_CURRENT_SOURCE_DIR}/src/c/exports.map)
+endif()
+if(MINGW)
+    target_link_options(zen-c PRIVATE "LINKER:--output-def,$<TARGET_FILE_DIR:zen-c>/loom-c.def")
+    add_custom_command(TARGET zen-c POST_BUILD
+        COMMAND ${CMAKE_COMMAND} "-DLOOM_DEF=$<TARGET_FILE_DIR:zen-c>/loom-c.def"
+                "-DLOOM_DLL=$<TARGET_FILE_NAME:zen-c>" -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/loom-c-def.cmake
+        VERBATIM)
+endif()
+add_library(loom::c ALIAS zen-c)
+loom_weave_build_contract(zen-c)
+
 # ---- The libraries the package installs for a weave to link ------------------------------
-# A consumer's weave may link any of them, and its image then holds their objects, which no build
-# graph of this tree shows: each is built under the reloadable-weave contract (KERN-05), and the
+# A consumer's weave may link any of them. Each static one's objects land inside the image that
+# links it, which no build graph of this tree shows, and the C door is an image the weave loads
+# beside it: each is built under the reloadable-weave contract (KERN-05), and the
 # `weave_population` sweep requires the contract of every one named here, read from this list and
 # never from the roll (POP-05). The kernel is not one: it is the loader a host links.
 set(LOOM_PACKAGE_LIBRARIES loom zen-switchboard zen-terminal zen-history zen-bridge
-                           zen-host-policy)
+                           zen-host-policy zen-c)
 
 # ---- Tests ----------------------------------------------------------------
 
@@ -637,6 +674,7 @@ if(LOOM_INSTALL)
     set_target_properties(zen-host-policy PROPERTIES EXPORT_NAME host-policy)
     set_target_properties(zen-sanitize    PROPERTIES EXPORT_NAME sanitize)
     set_target_properties(zen-warnings    PROPERTIES EXPORT_NAME warnings)
+    set_target_properties(zen-c           PROPERTIES EXPORT_NAME c)
 
     # zen-sanitize is a PUBLIC dependency of both libraries and zen-warnings survives in a static
     # library's link interface as $<LINK_ONLY:>, so both ride the export set; they are INTERFACE
@@ -649,6 +687,11 @@ if(LOOM_INSTALL)
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    # The C door's exports as a module definition, beside its import library, for a linker of the
+    # MSVC ABI linking the MinGW-w64 door.
+    if(MINGW)
+        install(FILES "$<TARGET_FILE_DIR:zen-c>/loom-c.def" DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    endif()
 
     # The one installed executable, not in the export set: a consumer links libraries, not a
     # host. The libraries it links and Loom does not export (zen-console, zen-console-tree) stay
