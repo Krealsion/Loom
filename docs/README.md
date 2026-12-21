@@ -32,7 +32,8 @@ repository names no path outside itself.
 [messaging](reference/messaging.md), [lifecycle](reference/lifecycle.md),
 [capabilities](reference/capabilities.md), [kernel](reference/kernel.md),
 [prepared replacement](reference/prepared-replacement.md),
-[dynamic ABI](reference/dynamic-abi.md), [the C door](reference/c-door.md),
+[dynamic ABI](reference/dynamic-abi.md), [the C door](reference/c-door.md)
+(and the languages built on it, [languages/](../languages/README.md)),
 [bridge](reference/bridge.md),
 [weaver](reference/weaver.md), [terminal](reference/terminal.md),
 [senses](reference/senses.md),

@@ -17,8 +17,8 @@ door and what it is owed.
 ### Glossary
 
 - **The door**: the C library this page describes, `zen/c/loom.h` and `loom::c`.
-- **A binding**: the layer another language writes over the door, as the Odin package
-  `Krealsion/loom-odin` is.
+- **A binding**: the layer another language writes over the door, as the Odin package in
+  [`languages/odin/`](../../languages/odin/README.md) is.
 
 ## What the door is, and what it is not
 
