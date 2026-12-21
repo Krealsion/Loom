@@ -745,6 +745,14 @@ if(LOOM_INSTALL)
             PATTERN "console"   EXCLUDE
             PATTERN "isolation" EXCLUDE)
 
+    # Weaves written in other languages: each language's folder, which a maker builds on against
+    # this package (languages/README.md), and the mixed-language demo.
+    set(LOOM_LANGUAGES_INSTALL_DIR ${CMAKE_INSTALL_DATADIR}/loom/languages)
+    install(FILES languages/README.md DESTINATION ${LOOM_LANGUAGES_INSTALL_DIR})
+    install(DIRECTORY languages/odin languages/mixed DESTINATION ${LOOM_LANGUAGES_INSTALL_DIR}
+        PATTERN "__pycache__" EXCLUDE
+        PATTERN "*.pyc" EXCLUDE)
+
     install(EXPORT loomTargets
         FILE loomTargets.cmake
         NAMESPACE loom::
@@ -785,7 +793,7 @@ if(LOOM_INSTALL)
         ${CMAKE_CURRENT_SOURCE_DIR}/cmake/loomConfig.cmake.in
         ${CMAKE_CURRENT_BINARY_DIR}/loomConfig.cmake
         INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/loom
-        PATH_VARS LOOM_HOST_INSTALL_DIR LOOM_SESSION_INSTALL_DIR)
+        PATH_VARS LOOM_HOST_INSTALL_DIR LOOM_SESSION_INSTALL_DIR LOOM_LANGUAGES_INSTALL_DIR)
 
     write_basic_package_version_file(
         ${CMAKE_CURRENT_BINARY_DIR}/loomConfigVersion.cmake

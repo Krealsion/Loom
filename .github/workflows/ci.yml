@@ -181,12 +181,24 @@ jobs:
       - name: Check the modules are the ones built
         run: cd "$RUNNER_TEMP/loom-wasm-modules" && sha256sum -c SHA256SUMS
 
+      # The Odin release languages/odin is built and tested with, checked by its digest, so this
+      # lane carries the `odin` and `mixed` gates (languages/README.md).
+      - name: Fetch the pinned Odin
+        run: |
+          archive="$RUNNER_TEMP/odin-linux-amd64-dev-2026-12.tar.gz"
+          curl -fsSL -o "$archive" \
+            https://github.com/odin-lang/Odin/releases/download/dev-2026-12/odin-linux-amd64-dev-2026-12.tar.gz
+          echo "ba6a84b22abf05827792352b859a573ddca5c25c7fd1743ca9194609b11fec01  $archive" | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/odin" && tar -xzf "$archive" -C "$RUNNER_TEMP/odin" --strip-components=1
+          "$RUNNER_TEMP/odin/odin" version
+
       - name: Configure
         run: >-
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
           -DLOOM_ENABLE_WASM=ON
           -DLOOM_WASMTIME_DIR="$RUNNER_TEMP/wasmtime-v50.0.0-x86_64-linux-c-api"
           -DLOOM_WASM_MODULES="$RUNNER_TEMP/loom-wasm-modules"
+          -DLOOM_ODIN_COMPILER="$RUNNER_TEMP/odin/odin"
 
       - name: Build
         run: cmake --build build --parallel "$(nproc)"
@@ -764,6 +776,16 @@ jobs:
         shell: bash
         run: cd "$RUNNER_TEMP/loom-wasm-modules" && sha256sum -c SHA256SUMS
 
+      # The Odin release languages/odin is built and tested with, checked by its digest.
+      - name: Fetch the pinned Odin
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'odin-windows-amd64-dev-2026-12.zip'
+          Invoke-WebRequest -Uri 'https://github.com/odin-lang/Odin/releases/download/dev-2026-12/odin-windows-amd64-dev-2026-12.zip' -OutFile $archive
+          $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
+          if ($digest -ne 'd2eb99e47200927217e45a7be8de807178bf635111ff43041795290fa2ddaea8') { throw "Odin archive digest $digest is not the pinned one" }
+          Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $env:RUNNER_TEMP 'odin')
+
       - name: Configure and build with MSVC
         shell: pwsh
         run: |
@@ -773,7 +795,8 @@ jobs:
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64' | Out-Null
           cmake -S . -B build-msvc -G Ninja -DCMAKE_BUILD_TYPE=Debug -DLOOM_ENABLE_WINDOWS_KERNEL=ON `
             -DLOOM_ENABLE_WASM=ON "-DLOOM_WASMTIME_DIR=$env:RUNNER_TEMP/wasmtime-v50.0.0-x86_64-windows-c-api" `
-            "-DLOOM_WASM_MODULES=$env:RUNNER_TEMP/loom-wasm-modules"
+            "-DLOOM_WASM_MODULES=$env:RUNNER_TEMP/loom-wasm-modules" `
+            "-DLOOM_ODIN_COMPILER=$env:RUNNER_TEMP/odin/dist/odin.exe"
           cmake --build build-msvc
 
       - name: Install to a fresh prefix and run the installed-package witness

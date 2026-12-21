@@ -303,6 +303,10 @@ if(TARGET zen-runs)
     endif()
 endif()
 
+# Weaves written in other languages, each where its compiler is found (languages/CMakeLists.txt):
+# its gates join the population's.
+add_subdirectory(${CMAKE_SOURCE_DIR}/languages ${CMAKE_BINARY_DIR}/languages)
+
 target_include_directories(zen-tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party
     ${CMAKE_CURRENT_SOURCE_DIR}

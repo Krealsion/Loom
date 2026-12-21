@@ -60,7 +60,8 @@ ZEN_EXPORT_WEAVE(Responder)   // writes the whole C-ABI descriptor for you
 
 A weave written in another language writes the same descriptor by hand, and reads, writes and
 checks every value through [the C door](../reference/c-door.md), Loom's core from C: the host
-cannot tell the two apart, and holds both to one gate.
+cannot tell the two apart, and holds both to one gate. [`languages/`](../../languages/README.md)
+holds each language's support, Odin's first, and a demo of weaves in several languages on one bus.
 
 ## Build it
 

@@ -25,5 +25,9 @@ if(LOOM_SESSION_TOOLS)
         "@PACKAGE_LOOM_SESSION_INSTALL_DIR@/loom-runs@CMAKE_SHARED_MODULE_SUFFIX@")
     set_and_check(LOOM_SESSION_RUNTIME "@PACKAGE_LOOM_SESSION_INSTALL_DIR@/python")
 endif()
+# LOOM_LANGUAGES_DIR, the folder of weaves written in other languages: each language's own, with
+# its package, its build module and its examples (`odin/cmake/loom-odin.cmake`), and the
+# mixed-language demo.
+set_and_check(LOOM_LANGUAGES_DIR "@PACKAGE_LOOM_LANGUAGES_INSTALL_DIR@")
 
 check_required_components(loom)

@@ -8,7 +8,9 @@
 # `gate` uses suite_population.txt's words: `portable` (every configuration), `kernel` (TARGET
 # zen-kernel), `posix` (NOT WIN32), `windows` (WIN32 with the kernel built), `box` (LOOM_ENABLE_WASM),
 # `python` (the run manager built and a Python 3.8+ interpreter found at configure, or named by
-# LOOM_SESSION_PYTHON: optional tooling, declared absent without one). `weave_contract` and
+# LOOM_SESSION_PYTHON: optional tooling, declared absent without one), `odin` (the kernel built
+# and an Odin compiler found, LOOM_ODIN_COMPILER or `odin` on PATH: languages/odin) and `mixed`
+# (`odin` and `python` both on: languages/mixed). `weave_contract` and
 # `weave_population` are `kernel` because every loadable fixture is declared inside
 # `if(TARGET zen-kernel)`; if their registration ever parts from that gate, this check says so.
 
@@ -42,3 +44,10 @@ session_journey              python
 session_client               python
 tool_reach                   python
 observe_journey              python
+odin_example_sixty_seconds   odin
+odin_example_heartbeat       odin
+odin_example_answering       odin
+odin_parity                  odin
+odin_hostile                 odin
+odin_abi_mirror              odin
+languages_together           mixed
