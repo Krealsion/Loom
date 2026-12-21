@@ -573,6 +573,17 @@ visit, so a value whose parts are shared many times over is bounded by the walk
 it costs, and the walk stops at the bound. An in-process `Value` may still be
 *built* larger; it is refused at the gate, before anyone is handed it.
 
+## Handing a weave to another kernel
+
+What one Kernel holds for handing weaves to and from others in the process
+([kernel](kernel.md#handing-a-weave-to-another-kernel)), each value owned by
+`include/zen/kernel/kernel.hpp`.
+
+| Bound | Value | Overflow behavior |
+|---|---|---|
+| `kMaxOpenOffers` | <!-- value kMaxOpenOffers -->16<!-- /value --> | offers one Kernel holds open, released to or not; past it `offer_adoption` makes none and its offer comes back empty. Withdrawing one, or an adoption spending it, makes room |
+| `kMaxGivenAwayKept` | <!-- value kMaxGivenAwayKept -->16<!-- /value --> | records `given_away` keeps of what each hand-over did with the giver's waiting envelopes; the oldest goes first (a record, not authority) |
+
 ## A weave's making
 
 | Bound | Value | Scope | Overflow behavior |

@@ -460,7 +460,7 @@ Ticket: the ending names it.
 | `delivered` | `HandlerFailed` | the handler did not finish; told before its exception reaches the host |
 | `deferred` | `Released` | the respondent let its kept answer go |
 | `deferred` | `RespondentReplaced` | new code was committed behind the respondent's id |
-| `deferred` | `RespondentRemoved`, `RespondentDied` | the respondent was removed, or died |
+| `deferred` | `RespondentRemoved`, `RespondentDied` | the respondent was removed, or died; `RespondentRemoved` too when the respondent or the asker left for another kernel's bus ([handing a weave](kernel.md#handing-a-weave-to-another-kernel)) |
 | `deferred` | `RespondentRetired` | the respondent was retired at an admission, where a sealed weave's answer cannot leave |
 | `answered` | `AnswerRefused` | an answer was made, and Loom refused to deliver it |
 

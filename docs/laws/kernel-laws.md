@@ -216,3 +216,56 @@ and nothing would say so); suite `kernel` (a contracted image releases and
 each load gets a fresh lifetime; the uncontracted one stays resident while
 `dlclose` reports success — the loader's bookkeeping, which is *not* what
 notices a fixture losing the contract).
+
+## KERN-06 — A weave is handed to one offer, once
+
+LAW — A weave leaves one Kernel for another in the same process only to an offer that other
+Kernel made, and only that Kernel adopts it, once, between turns: whole, holding its roles there,
+with the envelopes that waited for it delivered there in their order and each of its asks ended
+once, or not at all, the giver keeping it as it was. What it may say there is the adopter's
+admission policy's to decide.
+
+MEANS
+- an offer names its maker and a number from the operating system's random source that only
+  its maker holds; one release holds it, one adoption spends it, and withdrawing it, or its maker
+  going, closes it;
+- another Kernel, a second release to the offer, a guessed number, a withdrawn or spent offer, a
+  gone maker and a moved-from release are each refused in words, changing nothing;
+- a move registers the instance on the adopter before it leaves the giver, so a refusal, a role
+  held there among them, leaves the weave, its roles and the envelopes waiting for it the giver's;
+- what waited for it goes with a move in its order, each envelope decided on the giver as moved
+  and where; one whose author could not send it now stays, refused there as it would have been;
+  a copy is given each ordinary one, and the original keeps its own;
+- an ask waiting for it ends for its asker on the giver; an ask it made ends for it on the
+  adopter; a right kept for it and spent later is refused in words that say where it went; a
+  copy cannot spend its original's kept answer;
+- a copy is a new instance of the same image, revived from the original's state through the
+  adopter's gate;
+- the adopter's bus publishes one `loom.kernel.Adopted`, from the host, which no weave can say;
+- nothing is released or adopted while either bus is dispatching, so no weave leaves from under
+  its own handler (LIFE-06).
+
+DOES NOT MEAN
+- that the giver's grant comes with it: its baseline on the adopter is the adopter's policy's, at
+  both stages (GATE-05);
+- that a copy carries what its state shape does not name: a copy is what a restart from that
+  state brings back;
+- that a weave crosses a process, or takes the weaves it depends on with it;
+- that `zen.AskEnded` names a move: it says `RespondentRemoved`, and the giver's journal says
+  "moved";
+- that what the weave sent and was still queued on the giver is delivered: it is refused there as
+  speech of a life that left the bus (MSG-03);
+- that an offer keeps in-process native code out: the process is one address space, and the
+  offer keeps out a Kernel that uses the API, as a grant bounds speech only.
+
+PROVEN BY — `Kernel::offer_adoption`, `release`, `copy` and `adopt` (`zen/kernel/kernel.hpp`);
+`WeaveTransfer` (`zen/switchboard/transfer.hpp`); suite `adoption`: a release adopted only by the
+Kernel whose offer it names, a release refused once its weave is reloaded or unloaded, an offer holding one release and spent by one adoption, a guessed
+number and a withdrawn and a destroyed Kernel's offer refused, a moved-from release adopting
+nothing, a speech the giver allowed refused on the adopter, a weave whose role is held on the
+adopter refused whole with its queue kept, `loom.kernel.Adopted` refused from a weave and
+published once by the host, the waiting envelopes delivered once in order and logged as moved, a
+copy given each of them, an ask waiting for a moved weave ended once, a moved weave's kept answer
+unspendable and a copy's, a moved weave told its kept ask ended with the late answer logged as
+moved, and no release or adoption from inside the weave's own handler or while a bus dispatches
+(a use after free under the sanitizer before that guard).
