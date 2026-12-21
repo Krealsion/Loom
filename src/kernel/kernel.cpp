@@ -1089,7 +1089,9 @@ public:
     /// body destroys the instance and releases the artifact record; `lib_`, a member, is
     /// released afterwards, so the library cannot close before its instance is gone.
     ~HostAdapter() override {
-        destroy_instance(abi_, instance_);
+        if (!keep_instance_) {
+            destroy_instance(abi_, instance_);
+        }
         if (owner_ != nullptr) {
             owner_->adapter_destroyed(artifact_, this);
         }
@@ -1108,6 +1110,15 @@ public:
         artifact_ = std::move(artifact);
     }
     void detach() noexcept { owner_ = nullptr; }
+
+    /// The instance stops being this adapter's to destroy, and is handed back (`Kernel::release`;
+    /// and an adoption that is refused, whose instance is still its giver's).
+    void* give_up() noexcept {
+        keep_instance_ = true;
+        return instance_;
+    }
+    /// From here the instance is this adapter's to destroy (an adoption that has succeeded).
+    void own_instance() noexcept { keep_instance_ = false; }
 
     // Swap the backing library in place (hot-reload), destroying the old
     // instance while the old library is still open — which the argument order
@@ -1353,6 +1364,8 @@ private:
     /// is dropped by anything other than this destructor.
     loom::Kernel* owner_ = nullptr;
     std::string artifact_;
+    /// The instance is someone else's to destroy: released, or not yet adopted.
+    bool keep_instance_ = false;
 };
 
 // ---- Kernel ----------------------------------------------------------------
@@ -1706,7 +1719,7 @@ LoadResult Kernel::load_impl(const std::string& name, const std::string& path,
         // thrown — a bad manifest, a held role, a schema disagreement — `mf` would
         // have died on the way out with the claim still in it.
         libs_.emplace(name, Loaded{name, std::move(lib), abi, raw, id, std::move(mf.schemas),
-                                   std::move(baseline), std::move(made)});
+                                   std::move(baseline), std::move(made), path});
         // THE RECORD AND THE ADAPTER ARE NOW ONE THING. From here the adapter's
         // destructor releases this record, whoever destroys it — which is the
         // whole synchronization mechanism, and it is wired last so that a failed
@@ -1932,6 +1945,7 @@ ReloadResult Kernel::reload_from(const std::string& name, const std::string& new
                         std::move(cand.provides));
     rec.abi = new_abi;
     rec.lib = new_lib;
+    rec.path = new_path;
     // The claim crosses with the code, without a gap (LIFE-08): the candidate's claim was
     // taken by `reconstruct`, and assigning it here releases the incumbent's afterwards, so a
     // shape the two share never falls to zero. Done before `swap_state`, which may destroy
@@ -1991,6 +2005,109 @@ bool Kernel::unload(const std::string& name) {
     // close the library, because a live adapter still holds one.
     forget(artifact);
     return true;
+}
+
+bool Kernel::release(const std::string& name, Released* out, std::string* why) {
+    auto it = libs_.find(name);
+    if (it == libs_.end()) {
+        *why = "not loaded: " + name;
+        return false;
+    }
+    Loaded& rec = it->second;
+    if (rec.path.empty() || rec.adapter == nullptr) {
+        *why = "'" + name + "' has no image path recorded, so no other Kernel could open it";
+        return false;
+    }
+    Released r;
+    r.name = name;
+    r.path = rec.path;
+    r.abi = rec.abi;
+    r.lib = rec.lib; // the image stays open while the instance waits for its adopter
+    r.roles = bus_.roles_of(rec.id);
+    r.instance = rec.adapter->give_up();
+    // As `unload`, with the one difference that the adapter's destructor now destroys nothing.
+    const std::string artifact = name;
+    std::unique_ptr<loom::Weave> adapter = bus_.unregister_weave(rec.id);
+    adapter.reset();
+    forget(artifact);
+    *out = std::move(r);
+    return true;
+}
+
+void Kernel::discard(Released& r) noexcept {
+    destroy_instance(r.abi, r.instance);
+    r.instance = nullptr;
+    r.lib.reset();
+}
+
+LoadResult Kernel::adopt(const std::string& name, const std::string& path, const ZenWeaveAbi* abi,
+                         void* instance, const std::vector<std::string>& roles) {
+    if (libs_.count(name) != 0) {
+        return {false, {}, "already loaded: " + name};
+    }
+    if (abi == nullptr || instance == nullptr) {
+        return {false, {}, "nothing to adopt: no instance was handed over"};
+    }
+    Grant grant;
+    const BuildIdentity build(path);
+    {
+        std::string why;
+        if (!ask_admission(AdmissionStage::Open, AdmissionKind::Load, name, path, roles, build,
+                           /*declared=*/nullptr, &grant, &why)) {
+            return {false, {}, why};
+        }
+    }
+    std::string error;
+    std::shared_ptr<LoadedLibrary> lib = open_library(path, error);
+    if (!lib) {
+        return {false, {}, "open failed: " + error};
+    }
+    // Each share reads the image's table into one of its own, so the same image is known by the
+    // code the tables point at, not by where a table lies. The adopter's own copy is the one
+    // used from here: the giver's goes with the giver's share.
+    const ZenWeaveAbi* own = lib->abi(error);
+    if (own == nullptr) {
+        return {false, {}, error};
+    }
+    if (own->create != abi->create || own->destroy != abi->destroy || own->handle != abi->handle ||
+        own->snapshot != abi->snapshot) {
+        return {false, {}, "the image at " + path + " is not the one '" + name +
+                               "' runs: its code is elsewhere"};
+    }
+    abi = own;
+    std::unique_ptr<HostAdapter> adapter;
+    HostAdapter* raw = nullptr;
+    try {
+        Manifest mf = reconstruct(abi, instance);
+        {
+            std::string why;
+            if (!ask_admission(AdmissionStage::Speak, AdmissionKind::Load, name, path, roles, build,
+                               mf.declared_present ? &mf.declared : nullptr, &grant, &why)) {
+                throw DllBoundaryError(why);
+            }
+            if (!lib->mount(instance, grant, why)) {
+                throw DllBoundaryError(why);
+            }
+        }
+        Grant baseline = grant;
+        adapter = std::make_unique<HostAdapter>(abi, instance, lib, std::move(mf.accepted),
+                                                std::move(mf.state), &bus_, std::move(mf.claims),
+                                                std::move(mf.emits), std::move(mf.provides));
+        raw = adapter.get();
+        // Until it is registered the instance stays its giver's: a refused registration destroys
+        // the adapter and must leave the weave whole.
+        (void)raw->give_up();
+        loom::WeaveId id = bus_.register_weave(std::move(adapter), std::move(grant), roles);
+        raw->own_instance();
+        raw->set_self(id);
+        libs_.emplace(name, Loaded{name, std::move(lib), abi, raw, id, std::move(mf.schemas),
+                                   std::move(baseline), std::nullopt, path});
+        raw->attach(this, name);
+        return {true, id, ""};
+    } catch (const std::exception& e) {
+        adapter.reset(); // keeps the instance: it was given up above, or never reached an adapter
+        return {false, {}, std::string("adoption refused: ") + e.what()};
+    }
 }
 
 bool Kernel::unload_role(const std::string& role) {

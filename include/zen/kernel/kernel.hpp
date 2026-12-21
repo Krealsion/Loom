@@ -73,6 +73,22 @@ struct LoadResult {
     std::string error;
 };
 
+/// A WEAVE LET GO ALIVE (`Kernel::release`), for another Kernel in this process to take as it is
+/// (`Kernel::adopt`). An instance reaches its host only through the table handed to each call
+/// (abi.h), so between calls it belongs to no Loom: a second Kernel, even one of a later Loom
+/// built into another image of the host, can mount the same instance on its own bus, and the weave
+/// goes on with everything it holds, what its state shape names and what it does not. `path`,
+/// `abi` and `instance` are all another Loom needs; `lib` keeps the image open until the adopter
+/// has opened it too. Whoever holds this owns the instance: adopt it, or `Kernel::discard` it.
+struct Released {
+    std::string name;
+    std::string path;                    ///< the image it runs, as it was loaded
+    const ZenWeaveAbi* abi = nullptr;    ///< that image's table
+    void* instance = nullptr;            ///< the weave itself, as it is
+    std::vector<std::string> roles;      ///< the roles it held, in order
+    std::shared_ptr<LoadedLibrary> lib;  ///< this Kernel's share of the image
+};
+
 struct ReloadResult {
     bool ok = false;               ///< the operation completed without a hard error
     bool reloaded = false;         ///< the Weave is now running the new library, state restored
@@ -237,6 +253,24 @@ public:
     /// closes the library when it goes.
     bool unload(const std::string& name);
 
+    /// LET A WEAVE GO ALIVE: off this bus, out of this Kernel, its instance not destroyed and its
+    /// image not closed, all of it handed to `out` for `adopt` on another Kernel. What was in
+    /// flight to or from it on this bus stays here (asks it made are told nothing more). False,
+    /// changing nothing, when this Kernel holds no such name, and for a weave loaded before its
+    /// image's path was recorded (`*why` says which).
+    bool release(const std::string& name, Released* out, std::string* why);
+
+    /// TAKE A RELEASED WEAVE AS IT IS: the image at `path` is opened (the same module, already in
+    /// the process) and its table must point at the very code `abi` points at; its manifest is
+    /// read from the instance; the admission policy is asked at both stages, as for a load; and
+    /// the instance is mounted at `roles` under the grant it gives. Nothing is made, revived or
+    /// put down. On a refusal the instance is untouched and still the caller's.
+    LoadResult adopt(const std::string& name, const std::string& path, const ZenWeaveAbi* abi,
+                     void* instance, const std::vector<std::string>& roles);
+
+    /// Destroy a released weave nobody adopted, while its image is still open.
+    static void discard(Released& r) noexcept;
+
     /// Unload whichever loaded library holds `role` now; false if none, or if the holder is a
     /// native weave. Resolved from the Switchboard's role table, so a role moved by admission
     /// selects its actual holder. The artifact goes, so every role it holds is released for a
@@ -342,6 +376,8 @@ private:
         Grant grant;
         /// The value it was made with, as admitted: what a reload's new image is made with too.
         std::optional<loom::Value> made_with;
+        /// The image it runs, as loaded or last reloaded: what an adopter opens (`release`).
+        std::string path;
     };
 
     struct Manifest {
