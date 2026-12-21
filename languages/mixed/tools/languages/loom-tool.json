@@ -1,0 +1,42 @@
+{
+  "package": "languages",
+  "version": "1",
+  "summary": "Weaves written in different languages on one bus, asked from Python.",
+  "tools": [
+    {
+      "name": "together",
+      "script": "together.py",
+      "summary": "Ask the Odin greeter and the C++ greeter, each directly and each through the other.",
+      "description": "Asks odin.greeter and cpp.greeter for a Greet, checks each answer is Loom's word and names its language, then asks each for a Relay through the other, which the asked greeter answers once the other's answer has come, and writes what was said (together.txt).",
+      "outputs": [
+        {
+          "name": "together.txt",
+          "help": "the four answers, one a line"
+        }
+      ],
+      "requires": [
+        "a session host with odin.greeter and cpp.greeter loaded, its run manager allowed to pass on the rules below"
+      ],
+      "asks": [
+        "Greet v1 -> role odin.greeter",
+        "Greet v1 -> role cpp.greeter",
+        "Relay v1 -> role odin.greeter",
+        "Relay v1 -> role cpp.greeter"
+      ],
+      "vocabulary": [
+        "Greet v1",
+        "Greeting v1",
+        "Relay v1"
+      ],
+      "terms": [
+        "languages",
+        "odin",
+        "c++",
+        "python",
+        "relay"
+      ],
+      "example": "loom-session run <dir> languages/together --name together",
+      "recovery": "A dispatch refusal (CapabilityDenied) means the run manager was not allowed to pass a rule on: authority allow runs Greet v1 -> role odin.greeter, and its three siblings."
+    }
+  ]
+}
