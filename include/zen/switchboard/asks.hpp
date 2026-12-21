@@ -97,6 +97,9 @@ struct KeptAnswer {
     std::uint64_t preparation = 0;
     /// The ask this right answers, when it came through the ask door.
     AskFacts ask{};
+    /// Where the requester went, when it moved to another bus while this right was kept
+    /// (`move_requester`): the requester is then no one, and a spend is refused in these words.
+    std::string requester_moved;
 };
 
 /// The kept answers, and their two bounds: one Loom's and one respondent's. A slot is reclaimed
@@ -135,6 +138,12 @@ public:
     /// Free `rec`, handing back what it carried.
     KeptAnswer release(KeptAnswer& rec) noexcept;
 
+    /// `requester` is leaving this bus for `where`, alive: every right kept for it stays its
+    /// respondent's, for no requester, so a spend of it is refused in words that say where the
+    /// requester went (`refusal_of`) and nothing reaches whatever later holds the id. Returns the
+    /// asks among them, which nothing here can answer now.
+    std::vector<AskFacts> move_requester(WeaveId requester, const std::string& where);
+
     /// What presenting `token` as `respondent` comes to, `taken` holding what the record held.
     /// Every term is a different attack: the record exists, unspent and unreleased; the speaker
     /// is the bound respondent (not a successor, the role's current holder or a copier of public
@@ -156,6 +165,11 @@ public:
         taken = release(*rec);
         return gone ? Spend::RequesterGone : Spend::Spent;
     }
+
+    /// The refusal a spend that came to `spent`, not `Spent`, is given: `ForeignAuthority` for a
+    /// right that is not the speaker's, and `NoSuchTarget` for one whose requester is gone, in
+    /// the words of where it went when it moved (`taken` is what `spend` handed back).
+    static Refusal refusal_of(Spend spent, const KeptAnswer& taken);
 
 private:
     template <class Ends>

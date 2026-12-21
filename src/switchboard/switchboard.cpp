@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Joshua DeMoss
 
+#include "speech.hpp"
+
 #include <zen/switchboard/switchboard.hpp>
 #include <zen/weave/ask_ended.hpp>
 #include <zen/weave/dispatch_refusal.hpp>
@@ -221,8 +223,8 @@ std::string Refusal::message() const {
     switch (reason) {
     case RefusalReason::None:
         return "no refusal";
-    case RefusalReason::NoSuchTarget:
-        return "no such target weave";
+    case RefusalReason::NoSuchTarget: // a weave that moved to another bus says where
+        return error.detail.empty() ? std::string("no such target weave") : error.detail;
     case RefusalReason::TargetUnavailable:
         return "target weave is dead (awaiting revival)";
     case RefusalReason::NotAccepted:
@@ -311,61 +313,6 @@ bool owns_seal(const CandidateOwner& owner, WeaveId speaker,
            owner.incarnation == speaker_incarnation;
 }
 
-// The shapes the Any fields of a value hold, however deep, each once a visit, as the value's
-// own shapes declare its fields. A weave nests only a shape it may itself send, so each is asked
-// of the sender's authority as the payload's own shape is. The walk stops after as many visits
-// as a decode would materialise cells: a value that large is the gate's TooLarge, which runs
-// after this and sees it whole.
-void cell_open_shapes(const Cell& c, const TypeRef& t, std::vector<const Schema*>& out,
-                      std::uint64_t& visits);
-
-void open_shapes(const Value& v, std::vector<const Schema*>& out, std::uint64_t& visits) {
-    if (visits == 0) {
-        return;
-    }
-    --visits;
-    const std::vector<Field>& fields = v.schema().fields();
-    for (std::size_t i = 0; i < fields.size(); ++i) {
-        const Cell* c = v.at(i);
-        if (c != nullptr && fields[i].carries) {
-            cell_open_shapes(*c, fields[i].type, out, visits);
-        }
-    }
-}
-
-void cell_open_shapes(const Cell& c, const TypeRef& t, std::vector<const Schema*>& out,
-                      std::uint64_t& visits) {
-    switch (t.kind) {
-    case Kind::Any:
-        if ((c.kind() == Kind::Message || c.kind() == Kind::Union) && c.as_message()) {
-            out.push_back(&c.as_message()->schema());
-            open_shapes(*c.as_message(), out, visits);
-        }
-        return;
-    case Kind::Message:
-    case Kind::Union:
-        if ((c.kind() == Kind::Message || c.kind() == Kind::Union) && c.as_message()) {
-            open_shapes(*c.as_message(), out, visits);
-        }
-        return;
-    case Kind::List:
-        if (c.kind() == Kind::List) {
-            for (const Cell& e : c.as_list()) {
-                if (visits == 0) {
-                    return;
-                }
-                cell_open_shapes(e, *t.element, out, visits);
-            }
-        }
-        return;
-    case Kind::Int:
-    case Kind::Float:
-    case Kind::Text:
-    case Kind::Bool:
-    case Kind::Bytes:
-        return;
-    }
-}
 } // namespace
 
 // ---- Switchboard ----------------------------------------------------------
@@ -1900,7 +1847,7 @@ DeferredAnswer Switchboard::defer_answer_as(WeaveId as_sender) {
     const std::uint64_t token = kept_.take(
         KeptAnswer{0, authority_.requester, requester_incarnation, authority_.requester_life,
                    as_sender, respondent_incarnation, authority_.correlation,
-                   authority_.preparation.value, authority_.ask},
+                   authority_.preparation.value, authority_.ask, {}},
         full);
     if (token == 0) {
         // BOUNDED, AND THE OVERFLOW IS VISIBLE rather than a silent nothing: the caller keeps its
@@ -1931,10 +1878,7 @@ Ticket Switchboard::spend_deferred_as(WeaveId as_sender, const DeferredAnswer& a
     const KeptAnswers::Spend spent = kept_.spend(
         answer.opaque_token(), as_sender, [this](WeaveId w) { return incarnation_of(w); }, was);
     if (spent != KeptAnswers::Spend::Spent) {
-        (void)refuse_now(was.requester, as_sender, msg,
-                         Refusal{spent == KeptAnswers::Spend::NotYours
-                                     ? RefusalReason::ForeignAuthority
-                                     : RefusalReason::NoSuchTarget});
+        (void)refuse_now(was.requester, as_sender, msg, KeptAnswers::refusal_of(spent, was));
         return Ticket{};
     }
 
@@ -2401,28 +2345,13 @@ void Switchboard::deliver_one(Envelope env) {
     ev.authored_role = std::string(env.msg.provenance.authored_role());
 
     const WeaveRecord* author = env.gated ? find(env.msg.sender) : nullptr;
-    const auto may_send = [&](const std::string& name, std::uint32_t version) {
-        return env.role.empty()
-                   ? effective_permits(author->grant.live(), author->delegated, name, version,
-                                       env.target)
-                   : effective_permits_role(author->grant.live(), author->delegated, name,
-                                            version, env.role);
-    };
-    bool permitted = !env.gated ||
-        (author != nullptr && may_send(ev.schema_name, ev.schema_version));
-    // A weave nests only a shape it may itself send, to this same destination: an Any field is
-    // never a way around the send rule of the shape it holds.
-    if (permitted && env.gated && env.msg.payload.schema().reaches_open()) {
-        std::vector<const Schema*> nested;
-        std::uint64_t visits = kMaxDecodedCells;
-        open_shapes(env.msg.payload, nested, visits);
-        for (const Schema* s : nested) {
-            if (!may_send(s->name(), s->version())) {
-                permitted = false;
-                break;
-            }
-        }
-    }
+    // The payload's shape and every shape its open fields hold, to this same destination: an
+    // Any field is never a way around the send rule of the shape it holds (`speech_permitted`).
+    const bool permitted =
+        !env.gated || (author != nullptr && detail::speech_permitted(author->grant.live(),
+                                                                     author->delegated,
+                                                                     env.msg.payload,
+                                                                     env.target, env.role));
     const auto refuse = [&](const Refusal& r) {
         record(env.seq, Disposition::Refused, r);
         ev.kind = EventKind::Refused;

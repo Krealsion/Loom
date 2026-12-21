@@ -69,6 +69,8 @@ set(ZEN_TEST_SOURCES_KERNEL
     test_turn_loaded.cpp
     # Calls across the seam: loaded and boxed, as caller and as provider, and the forge.
     test_call_loaded.cpp
+    # One weave handed from one Kernel to another, moved or copied, to one offer, once.
+    test_adoption.cpp
     test_handoff.cpp
     test_manager.cpp
     # What a host's weave asks of others by message: a role's holder, a participant, an actor's

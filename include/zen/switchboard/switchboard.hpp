@@ -1222,6 +1222,7 @@ private:
     friend struct DispatchRefusalProbe; // test-only counter boundary and retained-size witness
     friend struct CallDoor;             // the call unit: resolves, gates and tells the tap
     friend struct DerivedClaims;        // the derived-claim unit: makes a role claim at each read
+    friend struct WeaveTransfer;        // the transfer unit: a weave's waiting envelopes, moved
     std::uint64_t allocate_sequence();
     void capture_refusal_recipient(Envelope& env);
     /// Queue Loom's notice `value`, attested `kind`, for the exact recipient `to` at `life` and

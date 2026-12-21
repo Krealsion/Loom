@@ -134,7 +134,9 @@ add_library(zen-switchboard
     src/switchboard/calls.cpp
     src/switchboard/derived_claims.cpp
     src/switchboard/sense.cpp
-    src/switchboard/switchboard.cpp)
+    src/switchboard/speech.cpp
+    src/switchboard/switchboard.cpp
+    src/switchboard/transfer.cpp)
 
 target_include_directories(zen-switchboard
     PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

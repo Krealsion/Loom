@@ -73,20 +73,68 @@ struct LoadResult {
     std::string error;
 };
 
-/// A WEAVE LET GO ALIVE (`Kernel::release`), for another Kernel in this process to take as it is
-/// (`Kernel::adopt`). An instance reaches its host only through the table handed to each call
-/// (abi.h), so between calls it belongs to no Loom: a second Kernel, even one of a later Loom
-/// built into another image of the host, can mount the same instance on its own bus, and the weave
-/// goes on with everything it holds, what its state shape names and what it does not. `path`,
-/// `abi` and `instance` are all another Loom needs; `lib` keeps the image open until the adopter
-/// has opened it too. Whoever holds this owns the instance: adopt it, or `Kernel::discard` it.
-struct Released {
+/// One Kernel's offer to take a weave that another Kernel in this process lets go
+/// (`Kernel::offer_adoption`): the offering Kernel's `identity()` and a number from the
+/// operating system's random source, which that Kernel alone remembers until the offer is spent
+/// by an adoption or withdrawn. A value to hand to the giver, and no more: knowing it lets a
+/// giver release a weave to it, and only its maker can adopt what is released to it. Empty
+/// (`valid()` false) when no offer could be made.
+struct AdoptionOffer {
+    std::uint64_t kernel = 0; ///< the offering Kernel's identity
+    std::string number;       ///< 32 hexadecimal digits, or empty
+    bool valid() const noexcept { return kernel != 0 && !number.empty(); }
+};
+
+/// What a release hands to its offer: the weave itself, which leaves the giver (`Move`), or a
+/// new instance of the same image made from its state, which leaves the original running
+/// (`Copy`).
+enum class ReleaseKind : std::uint8_t { Move, Copy };
+const char* name_of(ReleaseKind kind) noexcept;
+
+/// A weave released to one offer (`Kernel::release`, `Kernel::copy`), for its offer's maker to
+/// take (`Kernel::adopt`): it names the giver, the weave as the giver's bus knows it then, the
+/// offer and the kind. It holds the offer for itself, so no other release can be made to it.
+/// Move-only, so there is one of it; a moved-from one, or a default one, holds nothing and is
+/// refused by every Kernel. Releasing changes nothing on the giver's bus: the weave goes on
+/// serving there until it is adopted, and a release dropped unadopted frees its offer.
+class Released {
+public:
+    Released() = default;
+    Released(Released&& other) noexcept;
+    Released& operator=(Released&& other) noexcept;
+    Released(const Released&) = delete;
+    Released& operator=(const Released&) = delete;
+    ~Released();
+
+    bool valid() const noexcept { return reservation_ != 0; }
+    const std::string& name() const noexcept { return name_; }   ///< its name on the giver
+    std::uint64_t giver() const noexcept { return giver_; }      ///< the giver's identity
+    const AdoptionOffer& offer() const noexcept { return offer_; }
+    ReleaseKind kind() const noexcept { return kind_; }
+
+private:
+    friend class Kernel;
+    void forget() noexcept;
+
+    std::string name_;
+    std::uint64_t giver_ = 0;
+    AdoptionOffer offer_{};
+    ReleaseKind kind_ = ReleaseKind::Move;
+    /// The participant released, as the giver's bus knew it at the release: a weave reloaded,
+    /// revived or replaced since is not the one released.
+    loom::ParticipantRef weave_{};
+    /// Which release holds the offer; 0 for none.
+    std::uint64_t reservation_ = 0;
+};
+
+/// What a Kernel did with the envelopes that were waiting for a weave it gave to another, kept
+/// on the giver (`Kernel::given_away`): which weave, to whom, as a move or a copy, and the seqs
+/// of those envelopes on its bus, in their order: moved with it, or duplicated for the copy.
+struct GivenAway {
     std::string name;
-    std::string path;                    ///< the image it runs, as it was loaded
-    const ZenWeaveAbi* abi = nullptr;    ///< that image's table
-    void* instance = nullptr;            ///< the weave itself, as it is
-    std::vector<std::string> roles;      ///< the roles it held, in order
-    std::shared_ptr<LoadedLibrary> lib;  ///< this Kernel's share of the image
+    ReleaseKind kind = ReleaseKind::Move;
+    std::uint64_t to = 0;           ///< the adopter's identity
+    std::vector<std::uint64_t> seqs; ///< moved, or duplicated, in their order
 };
 
 struct ReloadResult {
@@ -253,23 +301,68 @@ public:
     /// closes the library when it goes.
     bool unload(const std::string& name);
 
-    /// LET A WEAVE GO ALIVE: off this bus, out of this Kernel, its instance not destroyed and its
-    /// image not closed, all of it handed to `out` for `adopt` on another Kernel. What was in
-    /// flight to or from it on this bus stays here (asks it made are told nothing more). False,
-    /// changing nothing, when this Kernel holds no such name, and for a weave loaded before its
-    /// image's path was recorded (`*why` says which).
-    bool release(const std::string& name, Released* out, std::string* why);
+    // ---- handing a weave to another Kernel in this process ---------------------------------
+    // One weave, to one target: the target offers, the giver releases to that offer, and only the
+    // target adopts what was released to it, once. Each step is made between turns, never while
+    // either Kernel's bus is dispatching, from the one thread that drives both. Within one process
+    // native code shares one address space: this keeps a Kernel that uses these calls from taking
+    // a weave meant for another, and does not stop code that reads memory, as a grant bounds
+    // speech only.
+    // KERN-06; docs/reference/kernel.md#handing-a-weave-to-another-kernel
 
-    /// TAKE A RELEASED WEAVE AS IT IS: the image at `path` is opened (the same module, already in
-    /// the process) and its table must point at the very code `abi` points at; its manifest is
-    /// read from the instance; the admission policy is asked at both stages, as for a load; and
-    /// the instance is mounted at `roles` under the grant it gives. Nothing is made, revived or
-    /// put down. On a refusal the instance is untouched and still the caller's.
-    LoadResult adopt(const std::string& name, const std::string& path, const ZenWeaveAbi* abi,
-                     void* instance, const std::vector<std::string>& roles);
+    /// This Kernel's identity in this process: never 0, and never another Kernel's, before or
+    /// after.
+    std::uint64_t identity() const noexcept { return identity_; }
 
-    /// Destroy a released weave nobody adopted, while its image is still open.
-    static void discard(Released& r) noexcept;
+    /// The most offers a Kernel holds open at once. Past it `offer_adoption` makes none.
+    static constexpr std::size_t kMaxOpenOffers = 16;
+
+    /// Offer to adopt one weave: an offer naming this Kernel and a new number from the
+    /// operating system's random source, open until a weave released to it is adopted here or
+    /// it is withdrawn. Empty when `kMaxOpenOffers` are open, or the random source gave nothing.
+    AdoptionOffer offer_adoption();
+
+    /// Close an offer this Kernel made and nothing adopted, whether or not something was released
+    /// to it: what was released to it can no longer be adopted. False, changing nothing, for an
+    /// offer that is not open here.
+    bool withdraw_offer(const AdoptionOffer& offer);
+
+    /// Release the weave loaded as `name` to `offer` as a move: `*out` holds the release, for the
+    /// offer's maker to adopt. False, changing nothing, with `*why` saying which: this Kernel's
+    /// bus is dispatching; no live, unsealed weave is loaded as `name`; the offer is this
+    /// Kernel's own; no Kernel in this process made it; it is not open there (a guessed number,
+    /// withdrawn, or spent); or something is already released to it.
+    bool release(const std::string& name, const AdoptionOffer& offer, Released* out,
+                 std::string* why);
+
+    /// As `release`, as a copy: the adopter makes a new instance of the same image and revives it
+    /// from the original's state through its own gate, and the original runs on here.
+    bool copy(const std::string& name, const AdoptionOffer& offer, Released* out,
+              std::string* why);
+
+    /// Take what was released to an offer of this Kernel's, spending the offer. Refused, with
+    /// nothing changed on either bus and the release as it was, when: the release is empty; its
+    /// offer is another Kernel's, or not open here; either Kernel's bus is dispatching; its giver
+    /// is gone, or no longer runs the weave it released as it was then; a weave is loaded here
+    /// as its name; one of its roles is held here; or this Kernel's admission policy refuses it
+    /// at either stage, as for a load.
+    ///
+    /// A move hands over the live instance: the image is opened here (the same image already in
+    /// the process, its table pointing at the very code the giver's does), the manifest is read
+    /// from the instance, and it is mounted at the roles it held under the grant this Kernel's
+    /// policy gives. Then it leaves the giver's bus, and the envelopes waiting for it there come
+    /// with it in their order, behind what this bus already holds (`WeaveTransfer`). A copy is a
+    /// load of the same image under the same name and roles, made with the value the original was
+    /// made with and revived from the original's snapshot; the envelopes waiting for the original
+    /// are duplicated for it, and the original keeps its own. Either way this bus then publishes
+    /// one `loom::Adopted` from the host. On success `released` is left empty.
+    LoadResult adopt(Released&& released);
+
+    /// The most records `given_away` keeps; the oldest goes first.
+    static constexpr std::size_t kMaxGivenAwayKept = 16;
+
+    /// What this Kernel did with the envelopes waiting for each weave it gave away, oldest first.
+    const std::vector<GivenAway>& given_away() const noexcept { return given_; }
 
     /// Unload whichever loaded library holds `role` now; false if none, or if the holder is a
     /// native weave. Resolved from the Switchboard's role table, so a role moved by admission
@@ -357,6 +450,7 @@ public:
 
 private:
     friend class HostAdapter;
+    friend class Released; // frees the offer it holds when it goes unadopted
 
     struct Loaded {
         std::string name;
@@ -376,8 +470,14 @@ private:
         Grant grant;
         /// The value it was made with, as admitted: what a reload's new image is made with too.
         std::optional<loom::Value> made_with;
-        /// The image it runs, as loaded or last reloaded: what an adopter opens (`release`).
+        /// The image it runs, as loaded or last reloaded: what an adopter opens.
         std::string path;
+    };
+
+    /// One offer this Kernel made and nothing has adopted yet.
+    struct OpenOffer {
+        std::string number;
+        std::uint64_t reserved_by = 0; ///< the release made to it, or 0
     };
 
     struct Manifest {
@@ -445,6 +545,26 @@ private:
     std::map<std::string, Loaded> libs_;
     /// The host's decision procedure; never null, and `admit_nothing()` until a host installs one.
     AdmissionPolicy admit_;
+
+    /// The open offer in `offers` whose number is `number`, compared without an early exit that
+    /// would say how much of a guess was right; null for none.
+    static OpenOffer* open_offer(std::vector<OpenOffer>& offers, const std::string& number);
+    /// `release` and `copy`, one machine for both.
+    bool release_as(ReleaseKind kind, const std::string& name, const AdoptionOffer& offer,
+                    Released* out, std::string* why);
+    /// `adopt`'s two kinds, once every refusal both share has been asked.
+    LoadResult adopt_move(Kernel& giver, const std::string& name,
+                          const std::vector<std::string>& roles);
+    LoadResult adopt_copy(Kernel& giver, const std::string& name,
+                          const std::vector<std::string>& roles);
+    /// Keep one record of what a hand-over did with the giver's envelopes.
+    void note_given(GivenAway given);
+
+    const std::uint64_t identity_;
+    /// Read and changed only under the process's one lock for offers, since a giver on another
+    /// Kernel reserves one (kernel.cpp).
+    std::vector<OpenOffer> offers_;
+    std::vector<GivenAway> given_;
 };
 
 } // namespace loom
