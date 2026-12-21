@@ -34,6 +34,7 @@ optional_member_types        portable
 all                          posix
 weave_contract               kernel
 weave_population             kernel
+weave_contract_subdirectory  kernel
 weave_reload                 windows
 box_reload                   box
 session_journey              python
