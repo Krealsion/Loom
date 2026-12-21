@@ -19,7 +19,7 @@ start a weave of your own. The [guide](docs/guide.md) covers everything a weave 
 ```odin
 package responder
 
-import loom "../../../loom"
+import loom "path/to/languages/odin/loom" // this folder's package, imported by its path
 
 Ping  :: struct { seq: i64 }
 Pong  :: struct { seq: i64 }
