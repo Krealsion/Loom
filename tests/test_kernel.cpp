@@ -357,6 +357,135 @@ TEST_CASE("hot-reload swaps the library and the state survives the swap") {
     CHECK(recorder.weave->handled_values.back() == 9);
 }
 
+// ---- a weave let go alive, and taken by another Kernel -------------------------
+
+/// Loads the plain fixture as `t` at role `counter` on `kernel` and drives it to count 3.
+WeaveId loaded_at_three(Switchboard& bus, Kernel& kernel) {
+    Registered recorder = register_probe(bus, {pong_schema()});
+    LoadResult lr = kernel.load("t", ZEN_SO_WEAVE, "counter");
+    REQUIRE_MESSAGE(lr.ok, lr.error);
+    for (int i = 0; i < 3; ++i) {
+        bus.send(lr.id, Message(ping(1), WeaveId{}, recorder.id));
+    }
+    bus.drain_until_idle();
+    REQUIRE(live_count(bus, lr.id) == 3);
+    return lr.id;
+}
+
+TEST_CASE("a released weave is adopted by another kernel as it is, its state and roles kept") {
+    Switchboard giver_bus;
+    Kernel giver(giver_bus, sbfx::fixture_admission());
+    const WeaveId was = loaded_at_three(giver_bus, giver);
+
+    Released r;
+    std::string why;
+    REQUIRE_MESSAGE(giver.release("t", &r, &why), why);
+    CHECK_FALSE(giver.is_loaded("t"));
+    CHECK(giver_bus.roles_of(was).empty());
+    CHECK(r.name == "t");
+    CHECK(r.roles == std::vector<std::string>{"counter"});
+    REQUIRE(r.instance != nullptr);
+
+    Switchboard bus;
+    Kernel kernel(bus, sbfx::fixture_admission());
+    Registered recorder = register_probe(bus, {pong_schema()});
+    LoadResult lr = kernel.adopt(r.name, r.path, r.abi, r.instance, r.roles);
+    REQUIRE_MESSAGE(lr.ok, lr.error);
+    r.lib.reset(); // the giver's share of the image goes; the adopter holds its own
+    CHECK(kernel.is_loaded("t"));
+    CHECK(bus.roles_of(lr.id) == std::vector<std::string>{"counter"});
+
+    // The count it reached under the giver, never made again or revived.
+    CHECK(live_count(bus, lr.id) == 3);
+    bus.send(lr.id, Message(ping(7), WeaveId{}, recorder.id));
+    bus.drain_until_idle();
+    CHECK(live_count(bus, lr.id) == 4);
+    REQUIRE_FALSE(recorder.weave->handled_values.empty());
+    CHECK(recorder.weave->handled_values.back() == 7);
+    CHECK(kernel.unload("t"));
+}
+
+TEST_CASE("an adoption the policy refuses leaves the weave whole and its giver's") {
+    Switchboard giver_bus;
+    Kernel giver(giver_bus, sbfx::fixture_admission());
+    loaded_at_three(giver_bus, giver);
+    Released r;
+    std::string why;
+    REQUIRE_MESSAGE(giver.release("t", &r, &why), why);
+
+    Switchboard refusing_bus;
+    Kernel refusing(refusing_bus); // a Kernel nobody told whom to admit admits nothing
+    LoadResult refused = refusing.adopt(r.name, r.path, r.abi, r.instance, r.roles);
+    CHECK_FALSE(refused.ok);
+    CHECK_FALSE(refused.error.empty());
+    CHECK_FALSE(refusing.is_loaded("t"));
+
+    // Still the weave it was: a third Kernel takes it at the count it had.
+    Switchboard bus;
+    Kernel kernel(bus, sbfx::fixture_admission());
+    LoadResult lr = kernel.adopt(r.name, r.path, r.abi, r.instance, r.roles);
+    REQUIRE_MESSAGE(lr.ok, lr.error);
+    CHECK(live_count(bus, lr.id) == 3);
+    r.lib.reset();
+}
+
+TEST_CASE("an adoption from an image other than the weave's own is refused by name") {
+    Switchboard giver_bus;
+    Kernel giver(giver_bus, sbfx::fixture_admission());
+    loaded_at_three(giver_bus, giver);
+    Released r;
+    std::string why;
+    REQUIRE_MESSAGE(giver.release("t", &r, &why), why);
+
+    Switchboard bus;
+    Kernel kernel(bus, sbfx::fixture_admission());
+    LoadResult other = kernel.adopt(r.name, ZEN_SO_WEAVE_B, r.abi, r.instance, r.roles);
+    CHECK_FALSE(other.ok);
+    CHECK(other.error.find("its code is elsewhere") != std::string::npos);
+    CHECK(other.error.find(ZEN_SO_WEAVE_B) != std::string::npos);
+    CHECK_FALSE(kernel.is_loaded("t"));
+
+    LoadResult own = kernel.adopt(r.name, r.path, r.abi, r.instance, r.roles);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    CHECK(live_count(bus, own.id) == 3);
+    r.lib.reset();
+}
+
+TEST_CASE("a kernel refuses to adopt under a name it holds, and a discarded weave is ended") {
+    Switchboard giver_bus;
+    Kernel giver(giver_bus, sbfx::fixture_admission());
+    loaded_at_three(giver_bus, giver);
+    Released r;
+    std::string why;
+    REQUIRE_MESSAGE(giver.release("t", &r, &why), why);
+
+    Switchboard bus;
+    Kernel kernel(bus, sbfx::fixture_admission());
+    LoadResult held = kernel.load("t", ZEN_SO_WEAVE_B);
+    REQUIRE_MESSAGE(held.ok, held.error);
+    LoadResult twice = kernel.adopt(r.name, r.path, r.abi, r.instance, {});
+    CHECK_FALSE(twice.ok);
+    CHECK(twice.error == "already loaded: t");
+    CHECK(kernel.weave_id("t") == held.id);
+
+    Kernel::discard(r);
+    CHECK(r.instance == nullptr);
+    CHECK(r.lib == nullptr);
+}
+
+TEST_CASE("release refuses a name the kernel does not hold, and changes nothing") {
+    Switchboard bus;
+    Kernel kernel(bus, sbfx::fixture_admission());
+    const WeaveId id = loaded_at_three(bus, kernel);
+    Released r;
+    std::string why;
+    CHECK_FALSE(kernel.release("nobody", &r, &why));
+    CHECK(why == "not loaded: nobody");
+    CHECK(r.instance == nullptr);
+    CHECK(kernel.is_loaded("t"));
+    CHECK(live_count(bus, id) == 3);
+}
+
 #if !defined(_WIN32)
 TEST_CASE("a weave rebuilt at the path it was loaded from reloads as the rebuild, its state kept") {
     // The loader hands back the image it holds under a path, whatever file is there now. A reload
