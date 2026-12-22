@@ -31,6 +31,10 @@ mention zen.Manifest  manifest v{}
 # ---- a weave's making
 kMaxMakingWordsBytes            include/zen/kernel/making_words.hpp       kMaxMakingWordsBytes
 
+# ---- handing a weave to another kernel
+kMaxOpenOffers                  include/zen/kernel/kernel.hpp             kMaxOpenOffers
+kMaxGivenAwayKept               include/zen/kernel/kernel.hpp             kMaxGivenAwayKept
+
 # ---- a boxed weave (LOOM_ENABLE_WASM)
 kBoxStepsPerEntry               src/kernel/wasm_box.hpp                   kBoxStepsPerEntry
 kBoxDefaultMemoryBytes          src/kernel/wasm_box.hpp                   kBoxDefaultMemoryBytes

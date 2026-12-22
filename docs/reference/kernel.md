@@ -1,7 +1,7 @@
 # Kernel — reference
 
 Dynamic weaves: loading native libraries as bus participants across a true C
-ABI. Laws: [KERN-01..05](../laws/kernel-laws.md). ABI detail:
+ABI. Laws: [KERN-01..06](../laws/kernel-laws.md). ABI detail:
 [dynamic-abi](dynamic-abi.md). Guide:
 [dynamic-weaves](../guides/dynamic-weaves.md).
 
@@ -115,6 +115,117 @@ has.
 On Windows there is no private copy, since a copy loaded in the library's place could not be
 removed while it is loaded. A path whose held module was mapped from another file than the one
 there now is refused instead ([opening a weave on Windows](#opening-a-weave-on-windows)).
+
+## Handing a weave to another kernel
+
+One weave goes from this Kernel to another Kernel in the same process, which hosts its own
+Switchboard: to that one Kernel, once, and whole. It goes as a **move**, the live instance itself,
+or as a **copy**, a new instance of the same image made from its state, which leaves the original
+running. Three calls make it, each between turns: none is made while either Kernel's bus is
+dispatching, so no weave leaves from under its own handler, and one thread drives both
+([KERN-06](../laws/kernel-laws.md#kern-06--a-weave-is-handed-to-one-offer-once)).
+
+```cpp
+loom::AdoptionOffer offer = target.offer_adoption();         // 1. the target offers
+loom::Released out;
+std::string why;
+if (!giver.release("counter", offer, &out, &why)) { /* why */ } // 2. the giver releases to it
+loom::LoadResult lr = target.adopt(std::move(out));          // 3. the target takes it, once
+```
+
+1. **The offer.** `offer_adoption()` names the target's `identity()`, a number no other Kernel in
+   the process has had or will have, and 32 hexadecimal digits from the operating system's
+   random source, which the target alone remembers. The giver is handed this value and no more.
+   At most `Kernel::kMaxOpenOffers` offers are open at once; past it, or when the random source
+   gives nothing, the offer comes back empty (`valid()` false). `withdraw_offer(offer)` closes
+   one nothing adopted.
+2. **The release.** `release(name, offer, &out, &why)` for a move and `copy(name, offer, &out,
+   &why)` for a copy make a `loom::Released`: move-only, so there is one of it, naming the giver,
+   the weave as the giver's bus knows it now (its id, life and incarnation), the offer and the
+   kind. It holds the offer for itself, so a second release to it is refused. Releasing changes
+   nothing on the giver's bus: the weave goes on serving there until it is adopted, and a release
+   dropped unadopted frees its offer.
+3. **The adoption.** `adopt(std::move(out))` takes what was released to an offer of this
+   Kernel's and spends the offer. A refusal changes nothing on either bus and leaves `out` as it
+   was, so the target may try again once the cause is gone; a success leaves `out` empty.
+
+Each refusal is in words, and changes nothing:
+
+| Call | Refused when |
+|---|---|
+| `release`, `copy` | this Kernel's bus is dispatching; no live, unsealed weave is loaded as `name`; the offer is this Kernel's own; no Kernel in the process made it; it is not open there, being a guessed number, withdrawn or spent; a weave is already released to it |
+| `adopt` | the release is empty (moved from, already adopted, or never made); its offer is another Kernel's, which the refusal names with this one; the offer is no longer open here; either Kernel's bus is dispatching; the giver is gone, shares this bus, or no longer runs the weave it released as it was then (unloaded, reloaded, revived or sealed since); a weave is loaded here as its name; one of its roles is held here; this Kernel's admission policy refuses it at either stage, as it would a load |
+| `adopt`, a move | the image at the weave's path is not the code it runs ("its code is elsewhere", a file rebuilt there opened from a private copy on POSIX), or Windows refuses to open the path ([opening a weave on Windows](#opening-a-weave-on-windows)); the bus refuses to register it |
+| `adopt`, a copy | the original's state cannot be read; the load of the image refuses; this Kernel's gate refuses the original's state |
+
+**A move** opens the image at the weave's path here, which is the image already in the process,
+and checks that its table points at the very code the giver's points at. The manifest is read
+from the instance, the admission policy is asked at both stages as for a load
+(`AdmissionKind::Load`), and the instance is mounted at the roles it held under the grant this
+Kernel's policy gives: nothing the giver granted comes with it. It is registered here before it
+leaves the giver's bus, so a refusal of its registration leaves it the giver's. Everything the
+instance holds comes with it, what its state shape names and what it does not, and so does the
+value it was made with (`made_with`).
+
+**A copy** is a load of the same image under the same name and roles, made with the value the
+original was made with and revived from the original's snapshot through this Kernel's gate
+(`Switchboard::swap_state`). A copy is what a restart from that state would bring back, so it
+carries what the state shape names: a weave that keeps something outside its state shape moves
+whole and copies without it. The original runs on, and each holds the roles on its own bus.
+
+**What was waiting for it.** Each envelope queued on the giver for the weave goes with a move, in
+its order, behind whatever this bus already holds: one addressed to it or to a role it holds, its
+copy of each publication, and Loom's notices to it. Here each is the host's send to the weave or
+to its role, from no sender and with no reply address, since the giver's ids name nothing here,
+and is gated at its delivery against what the weave accepts; Loom's notices to it
+(`zen.DispatchRefused`, `zen.AskEnded`) are Loom's again. Its author is asked on the giver,
+before it moves, whether it may send it now, as delivery asks, open fields included, since no
+delivery here can ask an author left behind: one it may not send, or whose life ended, or that a
+sealed candidate wrote, stays on the giver and is refused at its turn as it would have been. On
+the giver each moved envelope is decided as refused `NoSuchTarget` in the words "moved to Kernel
+N as 'name'", in the journal and on the tap, so a ticket for it says where it went, and the
+history keeps the words. For a copy each ordinary waiting envelope is duplicated for the copy the
+same way, and the original keeps its own; notices and answers are about the original's own
+conversations, and are not duplicated. Moved or duplicated, they are the host's own sends here,
+so together they count toward the bounds on the host's waiting speech
+(`Switchboard::kMaxPendingPerSender`, with its cells and bytes): one past them is refused
+`PendingPerSender` on this bus's tap, though the giver logged it moved. `Kernel::given_away()` on
+the giver keeps, for each of the last `Kernel::kMaxGivenAwayKept` hand-overs, the weave's name,
+the kind, the adopter's identity and the seqs of those envelopes on the giver's bus, moved or
+duplicated, in their order.
+
+**Asks, each ending once**
+([ANS-08](../laws/answer-authority-laws.md#ans-08--an-ask-is-told-its-end)). `zen.AskEnded` names
+no reason for a move, so it says `RespondentRemoved`, and the giver's journal says "moved".
+
+- An ask waiting for the weave reaches it here as a plain send, with no right to an answer, and
+  its asker on the giver is told it ended.
+- An answer the weave kept for an asker on the giver ends with its removal there, as on any
+  removal (ANS-04). Spending it here is refused: its token names no right of this bus's.
+- An ask the weave made, still queued on the giver, kept by a respondent there, or answered with
+  the answer still queued, ends for the weave here. The queued answer is decided on the giver as
+  "the asker moved to Kernel N as 'name'"; a respondent that spends the kept right later is
+  refused `NoSuchTarget` in the same words; the ask still queued is refused at its turn as speech
+  of a life that left the bus (MSG-03).
+- An ask duplicated for a copy reaches it as a plain send, so only the original can answer its
+  asker. A copy revived holding its original's kept-answer token cannot spend it here; the
+  original's stays good.
+
+**The word that it came.** On success this bus publishes one `loom::Adopted`
+(`zen/kernel/adopted.hpp`, `loom.kernel.Adopted` version 1), from no sender, for whoever accepts
+it: the name and roles it holds here, the giver's identity in decimal, and `move` or `copy`. No
+weave can say it: from any weave, whatever its grant and nested in an open field too, the bus
+refuses it `CapabilityDenied` (`host_only_shape`, `zen/switchboard/transfer.hpp`).
+
+**What stays behind.** On the giver a move ends the weave's participation as a removal does, and
+destroys nothing: its role and personal claims end, the answers it kept end, and a prepared
+replacement binding it ends. Messages it sent that are still queued there are refused
+`SenderLifeEnded` at their turn (MSG-03).
+
+Within one process native code shares one address space: the offer and the checks above keep a
+Kernel that uses this API from taking a weave meant for another, and do not stop code that reads
+memory, as a grant bounds speech only
+([capabilities](capabilities.md#the-grant-in-process)).
 
 ## Role truth
 
@@ -418,6 +529,8 @@ a consumer's build system is neither enumerated nor required to adopt it.
 
 ## Tests
 
-Suite `kernel` (load/unload/reload/candidate/admission lifetimes), `capabilities` (the message door), Zengine's lanes as the
+Suite `kernel` (load/unload/reload/candidate/admission lifetimes), `adoption` (a weave handed to
+another kernel: the offer, the move and the copy, what waited for it, its asks), `capabilities`
+(the message door), Zengine's lanes as the
 stranger-consumer proof. Suite `box` and the `box_reload` entry (the `box` gate,
 `LOOM_ENABLE_WASM`): the WebAssembly backend through real modules.
