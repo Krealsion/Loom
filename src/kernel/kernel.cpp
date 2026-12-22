@@ -3,7 +3,10 @@
 
 #include <zen/kernel/kernel.hpp>
 
+#include "../host/secure_random.hpp"
+
 #include <zen/content_id.hpp>
+#include <zen/kernel/adopted.hpp>
 #include <zen/kernel/making_words.hpp>
 #include <zen/kernel/schema_codec.hpp>
 #include <zen/serialize.hpp>
@@ -13,7 +16,9 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1089,7 +1094,9 @@ public:
     /// body destroys the instance and releases the artifact record; `lib_`, a member, is
     /// released afterwards, so the library cannot close before its instance is gone.
     ~HostAdapter() override {
-        destroy_instance(abi_, instance_);
+        if (!keep_instance_) {
+            destroy_instance(abi_, instance_);
+        }
         if (owner_ != nullptr) {
             owner_->adapter_destroyed(artifact_, this);
         }
@@ -1108,6 +1115,15 @@ public:
         artifact_ = std::move(artifact);
     }
     void detach() noexcept { owner_ = nullptr; }
+
+    /// The instance it runs, for a Kernel that adopts it from this adapter's Kernel.
+    void* instance() const noexcept { return instance_; }
+    /// The instance stops being this adapter's to destroy: it is leaving for another Kernel's
+    /// adapter, or this adapter is that one and is not yet registered, so a refused registration
+    /// leaves the instance its giver's.
+    void give_up() noexcept { keep_instance_ = true; }
+    /// From here the instance is this adapter's to destroy (an adoption that has succeeded).
+    void own_instance() noexcept { keep_instance_ = false; }
 
     // Swap the backing library in place (hot-reload), destroying the old
     // instance while the old library is still open — which the argument order
@@ -1353,6 +1369,9 @@ private:
     /// is dropped by anything other than this destructor.
     loom::Kernel* owner_ = nullptr;
     std::string artifact_;
+    /// The instance is someone else's to destroy: it left for another Kernel, or it is not yet
+    /// registered here.
+    bool keep_instance_ = false;
 };
 
 // ---- Kernel ----------------------------------------------------------------
@@ -1384,13 +1403,104 @@ KernelLifetimeCounts kernel_lifetime_counts() noexcept {
     return counts;
 }
 
-Kernel::Kernel(loom::Switchboard& bus) : bus_(bus), admit_(admit_nothing()) {}
+namespace {
+
+/// The Kernels alive in this process, by identity, and the one lock under which any Kernel's
+/// open offers are read or changed, since a giver reserves an offer its maker holds. Never
+/// destroyed, so a Kernel that outlives the static objects still finds it.
+struct Adoptions {
+    std::mutex lock;
+    std::map<std::uint64_t, Kernel*> kernels;
+    std::uint64_t next_identity = 1;
+    std::uint64_t next_reservation = 1;
+};
+
+Adoptions& adoptions() {
+    static Adoptions* const all = new Adoptions;
+    return *all;
+}
+
+std::uint64_t join_adoptions(Kernel* kernel) {
+    Adoptions& all = adoptions();
+    const std::lock_guard<std::mutex> hold(all.lock);
+    const std::uint64_t id = all.next_identity++;
+    all.kernels.emplace(id, kernel);
+    return id;
+}
+
+} // namespace
+
+const char* name_of(ReleaseKind kind) noexcept {
+    switch (kind) {
+    case ReleaseKind::Move:
+        return "move";
+    case ReleaseKind::Copy:
+        return "copy";
+    }
+    return "?";
+}
+
+Released::Released(Released&& other) noexcept
+    : name_(std::move(other.name_)), giver_(other.giver_), offer_(std::move(other.offer_)),
+      kind_(other.kind_), weave_(other.weave_), reservation_(other.reservation_) {
+    other.reservation_ = 0;
+    other.giver_ = 0;
+}
+
+Released& Released::operator=(Released&& other) noexcept {
+    if (this != &other) {
+        forget();
+        name_ = std::move(other.name_);
+        giver_ = other.giver_;
+        offer_ = std::move(other.offer_);
+        kind_ = other.kind_;
+        weave_ = other.weave_;
+        reservation_ = other.reservation_;
+        other.reservation_ = 0;
+        other.giver_ = 0;
+    }
+    return *this;
+}
+
+Released::~Released() { forget(); }
+
+void Released::forget() noexcept {
+    if (reservation_ != 0) {
+        // The offer is its maker's again, open for another release, if its maker is still here
+        // and has not spent or withdrawn it.
+        Adoptions& all = adoptions();
+        const std::lock_guard<std::mutex> hold(all.lock);
+        auto maker = all.kernels.find(offer_.kernel);
+        if (maker != all.kernels.end()) {
+            for (Kernel::OpenOffer& open : maker->second->offers_) {
+                if (open.reserved_by == reservation_) {
+                    open.reserved_by = 0;
+                }
+            }
+        }
+    }
+    name_.clear();
+    giver_ = 0;
+    offer_ = AdoptionOffer{};
+    weave_ = loom::ParticipantRef{};
+    reservation_ = 0;
+}
+
+Kernel::Kernel(loom::Switchboard& bus)
+    : bus_(bus), admit_(admit_nothing()), identity_(join_adoptions(this)) {}
 
 Kernel::Kernel(loom::Switchboard& bus, AdmissionPolicy policy) : Kernel(bus) {
     admit_with(std::move(policy));
 }
 
 Kernel::~Kernel() {
+    // Gone from the process's Kernels first, so a release to one of its offers, or one it made,
+    // finds no Kernel to adopt or to give.
+    {
+        Adoptions& all = adoptions();
+        const std::lock_guard<std::mutex> hold(all.lock);
+        all.kernels.erase(identity_);
+    }
     // The names are copied first because unloading one artifact can release
     // ANOTHER: taking a weave off the bus can invalidate a prepared replacement,
     // which discards its candidate, whose adapter's destructor reaps that
@@ -1706,7 +1816,7 @@ LoadResult Kernel::load_impl(const std::string& name, const std::string& path,
         // thrown — a bad manifest, a held role, a schema disagreement — `mf` would
         // have died on the way out with the claim still in it.
         libs_.emplace(name, Loaded{name, std::move(lib), abi, raw, id, std::move(mf.schemas),
-                                   std::move(baseline), std::move(made)});
+                                   std::move(baseline), std::move(made), path});
         // THE RECORD AND THE ADAPTER ARE NOW ONE THING. From here the adapter's
         // destructor releases this record, whoever destroys it — which is the
         // whole synchronization mechanism, and it is wired last so that a failed
@@ -1932,6 +2042,7 @@ ReloadResult Kernel::reload_from(const std::string& name, const std::string& new
                         std::move(cand.provides));
     rec.abi = new_abi;
     rec.lib = new_lib;
+    rec.path = new_path;
     // The claim crosses with the code, without a gap (LIFE-08): the candidate's claim was
     // taken by `reconstruct`, and assigning it here releases the incumbent's afterwards, so a
     // shape the two share never falls to zero. Done before `swap_state`, which may destroy
@@ -1991,6 +2102,315 @@ bool Kernel::unload(const std::string& name) {
     // close the library, because a live adapter still holds one.
     forget(artifact);
     return true;
+}
+
+Kernel::OpenOffer* Kernel::open_offer(std::vector<OpenOffer>& offers, const std::string& number) {
+    OpenOffer* found = nullptr;
+    for (OpenOffer& open : offers) {
+        if (host::constant_time_equal(open.number, number)) {
+            found = &open;
+        }
+    }
+    return found;
+}
+
+namespace {
+std::string kernel_named(std::uint64_t identity) { return "Kernel " + std::to_string(identity); }
+} // namespace
+
+AdoptionOffer Kernel::offer_adoption() {
+    // 16 bytes: a number no other Kernel, and no guess, will name while the offer is open.
+    std::string number = host::secure_random_hex(16);
+    if (number.empty()) {
+        return {};
+    }
+    const std::lock_guard<std::mutex> hold(adoptions().lock);
+    if (offers_.size() >= kMaxOpenOffers) {
+        return {};
+    }
+    offers_.push_back(OpenOffer{number, 0});
+    return AdoptionOffer{identity_, std::move(number)};
+}
+
+bool Kernel::withdraw_offer(const AdoptionOffer& offer) {
+    if (offer.kernel != identity_ || offer.number.empty()) {
+        return false;
+    }
+    const std::lock_guard<std::mutex> hold(adoptions().lock);
+    OpenOffer* open = open_offer(offers_, offer.number);
+    if (open == nullptr) {
+        return false;
+    }
+    offers_.erase(offers_.begin() + (open - offers_.data()));
+    return true;
+}
+
+bool Kernel::release(const std::string& name, const AdoptionOffer& offer, Released* out,
+                     std::string* why) {
+    return release_as(ReleaseKind::Move, name, offer, out, why);
+}
+
+bool Kernel::copy(const std::string& name, const AdoptionOffer& offer, Released* out,
+                  std::string* why) {
+    return release_as(ReleaseKind::Copy, name, offer, out, why);
+}
+
+bool Kernel::release_as(ReleaseKind kind, const std::string& name, const AdoptionOffer& offer,
+                        Released* out, std::string* why) {
+    std::string unread;
+    std::string& said = why != nullptr ? *why : unread;
+    if (out == nullptr) {
+        said = "no release was asked for: `out` is null";
+        return false;
+    }
+    // Between turns only: a weave whose handler is running, or that a delivery is about to
+    // reach, is not its own to give, and nothing may leave a bus from under its callback.
+    if (WeaveTransfer::dispatching(bus_)) {
+        said = "this Kernel's bus is dispatching: '" + name + "' is released between turns";
+        return false;
+    }
+    auto it = libs_.find(name);
+    if (it == libs_.end()) {
+        said = "not loaded: " + name;
+        return false;
+    }
+    const ArtifactStatus now = status(name);
+    if (now != ArtifactStatus::Live || it->second.path.empty() || it->second.adapter == nullptr) {
+        said = "'" + name + "' is not a live weave this Kernel can give: it is " + name_of(now);
+        return false;
+    }
+    if (offer.kernel == identity_) {
+        said = "the offer is this Kernel's own: a weave is released to another Kernel";
+        return false;
+    }
+    Released made;
+    {
+        Adoptions& all = adoptions();
+        const std::lock_guard<std::mutex> hold(all.lock);
+        auto maker = all.kernels.find(offer.kernel);
+        if (maker == all.kernels.end()) {
+            said = "no Kernel in this process made the offer: " + kernel_named(offer.kernel) +
+                   " is not here";
+            return false;
+        }
+        OpenOffer* open = open_offer(maker->second->offers_, offer.number);
+        if (open == nullptr) {
+            said = "the offer is not open on " + kernel_named(offer.kernel) +
+                   ": it never made that number, or the offer was withdrawn or spent";
+            return false;
+        }
+        if (open->reserved_by != 0) {
+            said = "a weave is already released to that offer of " + kernel_named(offer.kernel);
+            return false;
+        }
+        open->reserved_by = all.next_reservation++;
+        made.reservation_ = open->reserved_by;
+    }
+    made.name_ = name;
+    made.giver_ = identity_;
+    made.offer_ = offer;
+    made.kind_ = kind;
+    made.weave_ = bus_.participant(it->second.id);
+    *out = std::move(made); // a release `out` held before frees its own offer
+    return true;
+}
+
+LoadResult Kernel::adopt(Released&& released) {
+    if (!released.valid()) {
+        return {false, {}, "nothing to adopt: the release is empty (moved from, already "
+                           "adopted, or never made)"};
+    }
+    const std::string name = released.name_;
+    if (released.offer_.kernel != identity_) {
+        return {false, {}, "'" + name + "' is released to an offer of " +
+                               kernel_named(released.offer_.kernel) + ", not to " +
+                               kernel_named(identity_)};
+    }
+    if (WeaveTransfer::dispatching(bus_)) {
+        return {false, {}, "this Kernel's bus is dispatching: '" + name +
+                               "' is adopted between turns"};
+    }
+    Kernel* giver = nullptr;
+    {
+        Adoptions& all = adoptions();
+        const std::lock_guard<std::mutex> hold(all.lock);
+        OpenOffer* open = open_offer(offers_, released.offer_.number);
+        if (open == nullptr || open->reserved_by != released.reservation_) {
+            return {false, {}, "the offer '" + name + "' was released to is not open here: it "
+                                   "was spent or withdrawn"};
+        }
+        auto found = all.kernels.find(released.giver_);
+        if (found == all.kernels.end()) {
+            return {false, {}, "the Kernel that released '" + name + "', " +
+                                   kernel_named(released.giver_) + ", is gone"};
+        }
+        giver = found->second;
+    }
+    if (&giver->bus_ == &bus_) {
+        return {false, {}, "'" + name + "' is on this Kernel's own bus: a weave is adopted from "
+                               "another bus"};
+    }
+    if (WeaveTransfer::dispatching(giver->bus_)) {
+        return {false, {}, "the giver's bus is dispatching: '" + name +
+                               "' is adopted between turns"};
+    }
+    auto it = giver->libs_.find(name);
+    if (it == giver->libs_.end() || giver->status(name) != ArtifactStatus::Live ||
+        giver->bus_.participant(it->second.id) != released.weave_) {
+        return {false, {}, kernel_named(released.giver_) + " no longer runs the weave it "
+                               "released as '" + name + "'"};
+    }
+    if (libs_.count(name) != 0) {
+        return {false, {}, "already loaded: " + name};
+    }
+    const std::vector<std::string> roles = giver->bus_.roles_of(it->second.id);
+    for (const std::string& role : roles) {
+        if (bus_.role_holder(role).valid()) {
+            return {false, {}, "'" + name + "' holds the role '" + role +
+                                   "', which is held here: a weave is adopted whole or not at "
+                                   "all"};
+        }
+    }
+    const ReleaseKind kind = released.kind_;
+    LoadResult adopted = kind == ReleaseKind::Move ? adopt_move(*giver, name, roles)
+                                                   : adopt_copy(*giver, name, roles);
+    if (!adopted.ok) {
+        return adopted;
+    }
+    {
+        // Spent: the release holds it no longer, so dropping the release frees nothing.
+        const std::lock_guard<std::mutex> hold(adoptions().lock);
+        OpenOffer* open = open_offer(offers_, released.offer_.number);
+        if (open != nullptr) {
+            offers_.erase(offers_.begin() + (open - offers_.data()));
+        }
+        released.reservation_ = 0;
+    }
+    const std::uint64_t from = released.giver_;
+    released.forget();
+    // The one standard word that it came, from the host, for whoever accepts it.
+    (void)bus_.publish(Message(to_value(Adopted{name, bus_.roles_of(adopted.id),
+                                                std::to_string(from), name_of(kind)})));
+    return adopted;
+}
+
+LoadResult Kernel::adopt_move(Kernel& giver, const std::string& name,
+                              const std::vector<std::string>& roles) {
+    const Loaded& from = giver.libs_.at(name);
+    const std::string path = from.path;
+    const loom::WeaveId was = from.id;
+    HostAdapter* const leaving = from.adapter;
+    void* const instance = leaving->instance();
+    Grant grant;
+    const BuildIdentity build(path);
+    {
+        std::string why;
+        if (!ask_admission(AdmissionStage::Open, AdmissionKind::Load, name, path, roles, build,
+                           /*declared=*/nullptr, &grant, &why)) {
+            return {false, {}, why};
+        }
+    }
+    std::string error;
+    std::shared_ptr<LoadedLibrary> lib = open_library(path, error);
+    if (!lib) {
+        return {false, {}, "open failed: " + error};
+    }
+    // Each share reads the image's table into one of its own, so the same image is known by the
+    // code the tables point at, not by where a table lies. This Kernel's own copy is the one
+    // used from here: the giver's goes with the giver's share.
+    const ZenWeaveAbi* abi = lib->abi(error);
+    if (abi == nullptr) {
+        return {false, {}, error};
+    }
+    if (abi->create != from.abi->create || abi->destroy != from.abi->destroy ||
+        abi->handle != from.abi->handle || abi->snapshot != from.abi->snapshot) {
+        return {false, {}, "the image at " + path + " is not the one '" + name +
+                               "' runs: its code is elsewhere"};
+    }
+    std::unique_ptr<HostAdapter> adapter;
+    HostAdapter* raw = nullptr;
+    loom::WeaveId id{};
+    try {
+        Manifest mf = reconstruct(abi, instance);
+        {
+            // What it may say here is this Kernel's policy's to decide, as for a load: nothing
+            // the giver granted comes with it (GATE-05 is per bus).
+            std::string why;
+            if (!ask_admission(AdmissionStage::Speak, AdmissionKind::Load, name, path, roles, build,
+                               mf.declared_present ? &mf.declared : nullptr, &grant, &why)) {
+                throw DllBoundaryError(why);
+            }
+            if (!lib->mount(instance, grant, why)) {
+                throw DllBoundaryError(why);
+            }
+        }
+        Grant baseline = grant;
+        adapter = std::make_unique<HostAdapter>(abi, instance, lib, std::move(mf.accepted),
+                                                std::move(mf.state), &bus_, std::move(mf.claims),
+                                                std::move(mf.emits), std::move(mf.provides));
+        raw = adapter.get();
+        // Until it is registered the instance stays its giver's: a refused registration destroys
+        // the adapter and must leave the weave whole.
+        raw->give_up();
+        id = bus_.register_weave(std::move(adapter), std::move(grant), roles);
+        libs_.emplace(name, Loaded{name, std::move(lib), abi, raw, id, std::move(mf.schemas),
+                                   std::move(baseline), from.made_with, path});
+    } catch (const std::exception& e) {
+        adapter.reset(); // keeps the instance: it was given up above, or never reached an adapter
+        return {false, {}, std::string("adoption refused: ") + e.what()};
+    }
+    // NOTHING BELOW REFUSES. The weave is registered here; what was waiting for it there comes
+    // with it, and it leaves the giver's bus, which ends what it was to answer there (ANS-04).
+    const std::string where = kernel_named(identity_) + " as '" + name + "'";
+    WaitingEnvelopes waiting = WeaveTransfer::take_waiting(giver.bus_, was, where);
+    leaving->give_up();
+    std::unique_ptr<loom::Weave> left = giver.bus_.unregister_weave(was);
+    left.reset(); // the giver's adapter goes, and takes its record with it; the instance stays
+    giver.forget(name);
+    raw->own_instance();
+    raw->set_self(id);
+    raw->attach(this, name);
+    giver.note_given(GivenAway{name, ReleaseKind::Move, identity_, waiting.seqs});
+    WeaveTransfer::deliver_waiting(bus_, id, std::move(waiting));
+    return {true, id, ""};
+}
+
+LoadResult Kernel::adopt_copy(Kernel& giver, const std::string& name,
+                              const std::vector<std::string>& roles) {
+    const Loaded& from = giver.libs_.at(name);
+    const loom::WeaveId original = from.id;
+    const std::string path = from.path;
+    // The state shape names all a copy can carry: the copy is what a restart from this state
+    // would bring back, and what the original holds outside it stays with the original.
+    std::string state;
+    try {
+        state = giver.bus_.snapshot_bytes(original);
+    } catch (const std::exception& e) {
+        return {false, {}, "copy refused: the original's state could not be read: " +
+                               std::string(e.what())};
+    }
+    const Creation made = from.made_with ? Creation::of(*from.made_with) : Creation{};
+    LoadResult copied = load_impl(name, path, roles, AdmissionKind::Load, nullptr, made);
+    if (!copied.ok) {
+        return {false, {}, "copy refused: " + copied.error};
+    }
+    const ReviveOutcome revived = bus_.swap_state(copied.id, state);
+    if (!revived.revived) {
+        unload(name);
+        return {false, {}, "copy refused: this Kernel's gate refused the original's state: " +
+                               revived.refusal.message()};
+    }
+    WaitingEnvelopes waiting = WeaveTransfer::copy_waiting(giver.bus_, original);
+    giver.note_given(GivenAway{name, ReleaseKind::Copy, identity_, waiting.seqs});
+    WeaveTransfer::deliver_waiting(bus_, copied.id, std::move(waiting));
+    return copied;
+}
+
+void Kernel::note_given(GivenAway given) {
+    if (given_.size() >= kMaxGivenAwayKept) {
+        given_.erase(given_.begin());
+    }
+    given_.push_back(std::move(given));
 }
 
 bool Kernel::unload_role(const std::string& role) {

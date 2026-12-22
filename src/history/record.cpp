@@ -118,6 +118,9 @@ void fill_from_event(HistoryRecord& rec, const BusEvent& e) {
         // The gate's field path / expected / actual — the half the console's tap
         // window drops, and the half that says WHICH FIELD was wrong.
         rec.refusal_detail = e.refusal.error.message();
+    } else if (!e.refusal.error.detail.empty()) {
+        // A refusal in words of its own, such as where a weave that moved went.
+        rec.refusal_detail = e.refusal.error.detail;
     }
 }
 

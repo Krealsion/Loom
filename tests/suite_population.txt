@@ -72,6 +72,7 @@ creation           kernel    9
 ask_loaded         kernel    3
 turn_loaded        kernel    2
 call_loaded        kernel    6
+adoption           kernel    23
 admission          kernel    21
 joint              kernel    24
 session            portable  13
