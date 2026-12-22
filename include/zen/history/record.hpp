@@ -123,7 +123,9 @@ struct HistoryRecord {
     std::optional<TurnFacts> turn{};
     RecordedOutcome outcome = RecordedOutcome::None;
     RefusalReason refusal = RefusalReason::None;
-    std::string refusal_detail; ///< the gate's field path / expected / actual, where there is one
+    /// The gate's field path, expected and actual, or the words of a refusal that has its own;
+    /// empty for a refusal said by its reason alone.
+    std::string refusal_detail;
 
     // ---- a lifecycle transition -------------------------------------------
     bool from_last_known_good = false;

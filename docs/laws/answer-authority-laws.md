@@ -163,7 +163,10 @@ MEANS
   attempt, carries the ask's correlation, grants no answer right, and is checked
   against the exact asker when it is made and when it is delivered;
 - `queued` is the one stage after which sending the ask again cannot repeat
-  work; after the others the respondent may have been half done.
+  work; after the others the respondent may have been half done;
+- a weave that leaves its bus for another kernel's ends there every ask it was
+  waiting on or was to answer, `RespondentRemoved`, each once: its own on the
+  bus it now runs on, an asker's on the bus it left (KERN-06).
 
 DOES NOT MEAN
 - that a plain send is followed — `send` and `send_to_role` keep

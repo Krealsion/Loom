@@ -203,6 +203,34 @@ KeptAnswer KeptAnswers::release(KeptAnswer& rec) noexcept {
     return was;
 }
 
+std::vector<AskFacts> KeptAnswers::move_requester(WeaveId requester,
+                                                 const std::string& where) {
+    std::vector<AskFacts> asks;
+    for (KeptAnswer& r : slots_) {
+        if (r.token == 0 || r.requester != requester) {
+            continue;
+        }
+        if (r.ask.present()) {
+            asks.push_back(r.ask);
+        }
+        // No requester, so the end of the id's life (`end_life`) frees nothing here, and a spend
+        // finds the requester gone (`spend`) and frees the slot.
+        r.requester = WeaveId{};
+        r.requester_moved = "the asker moved to " + where;
+    }
+    return asks;
+}
+
+Refusal KeptAnswers::refusal_of(Spend spent, const KeptAnswer& taken) {
+    Refusal r{spent == Spend::NotYours ? RefusalReason::ForeignAuthority
+                                       : RefusalReason::NoSuchTarget,
+              {}};
+    if (spent == Spend::RequesterGone) {
+        r.error.detail = taken.requester_moved;
+    }
+    return r;
+}
+
 template <class Ends>
 std::vector<AskFacts> KeptAnswers::end_where(WeaveId id, Ends ends) {
     // Both directions, and only rights `id` is a party to. A right it kept tells its asker; a
