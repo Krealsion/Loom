@@ -101,6 +101,10 @@ socket_t bridge_listen_unix(const std::string& path, std::string* err);
 
 /// Listen on AF_INET 127.0.0.1:`port`; port 0 asks the OS to choose, read back with
 /// bridge_socket_port(). Returns a listening, non-blocking socket or kInvalidSocket (+ sets *err).
+/// A port something already listens on at 127.0.0.1 is refused, and a port may be opened again as
+/// soon as its listener is closed or its process gone, whatever its connections are still doing.
+/// On Windows a program that listens on every interface (0.0.0.0) need not refuse it: both then
+/// listen, and a connection to 127.0.0.1 reaches this one.
 socket_t bridge_listen_tcp(std::uint16_t port, std::string* err);
 
 /// The port a TCP listener is actually bound to (resolves a port-0 ephemeral choice). 0 on failure.
