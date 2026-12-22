@@ -243,7 +243,9 @@ A check's link ends in its job's id.
   change-kind and documentation jobs, and its build jobs show as skipped.
 - **No program built on Loom is part of the run.** A pull request that changes what an installed
   Loom offers says what it leaves its consumers
-  ([what a change is judged against](../../CONTRIBUTING.md#what-a-change-is-judged-against)).
+  ([what a change is judged against](../../CONTRIBUTING.md#what-a-change-is-judged-against)), and
+  [the weekly advisory](../../CONTRIBUTING.md#consumers) tries one of them against `main` after the
+  merge.
 - **The three Windows jobs are advisory**, as their names say: their red does not fail the run,
   and it is still reported.
 - **The merge waits only for the checks `gh pr checks <n> --required` lists.**

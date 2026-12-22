@@ -1,0 +1,227 @@
+name: Zenginev0 weekly (advisory)
+
+# DOES A PROGRAM BUILT ON LOOM STILL BUILD AND PASS WITH LOOM'S `main`? Zenginev0, a set of
+# packages and an application built on Loom, builds with the Loom commit it pins
+# (`cmake/ZengineLoom.cmake` there), so no change here breaks it and no check here waits for it.
+# Once a week this builds it against Loom's `main` instead and runs its own lane, which finds a
+# change of Loom's that its consumers would have to follow. It reports the pin, the last Loom that
+# Zenginev0 is known to pass with, and what has merged into Loom since: one of those merges is the
+# change, and a run started by hand with `loom` set to one of them tells which.
+#
+# WHAT IT FINDS LEAVES THE RUN GREEN, since `main` has passed its own checks and the change found
+# may be a wanted one. The answer is the run's summary and a warning on the run, and a scheduled
+# run that finds a failure says it in an open issue, one for all of them. No pull request and no
+# push runs this.
+on:
+  schedule:
+    - cron: '23 7 * * 1'
+  workflow_dispatch:
+    inputs:
+      loom:
+        description: The Loom to try, a whole commit id, a branch or a tag (main when empty)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Each step that can fail for a reason to report continues on its error, and the steps after it
+  # are skipped; the last step reads which one failed and says it.
+  try:
+    name: Zenginev0 with Loom's main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    outputs:
+      passed: ${{ steps.say.outputs.passed }}
+      said: ${{ steps.say.outputs.said }}
+    steps:
+      # With its history, for the merges since the pin.
+      - name: Check out Loom
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.loom || 'main' }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Record toolchain
+        run: |
+          g++ --version
+          cmake --version
+          nm --version
+
+      - name: Fetch Zenginev0's main and read the Loom it pins
+        id: fetch
+        continue-on-error: true
+        run: |
+          source="$RUNNER_TEMP/zengine-src"
+          {
+            git init "$source"
+            git -C "$source" fetch --depth=1 https://github.com/Krealsion/Zenginev0.git refs/heads/main
+            git -C "$source" checkout --detach FETCH_HEAD
+          } 2>&1 | tee "$RUNNER_TEMP/fetch.log"
+          echo "sha=$(git -C "$source" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          pin=""
+          if [ -f "$source/cmake/ZengineLoom.cmake" ]; then
+            pin="$(sed -n 's/^set(zengine_loom_commit \([0-9a-f]\{40\}\))$/\1/p' "$source/cmake/ZengineLoom.cmake")"
+          fi
+          echo "pin=$pin" >> "$GITHUB_OUTPUT"
+
+      # Loom's tests and examples stay off, and neither build carries debug information, as in
+      # Zenginev0's own jobs: it consumes the installed package alone, and no step reads any.
+      - name: Build and install Loom
+        id: loom
+        if: ${{ steps.fetch.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          {
+            cmake -S . -B "$RUNNER_TEMP/loom-build" -DCMAKE_BUILD_TYPE=Debug \
+              -DCMAKE_C_FLAGS_DEBUG=-g0 -DCMAKE_CXX_FLAGS_DEBUG=-g0 \
+              -DZEN_BUILD_TESTS=OFF -DZEN_BUILD_EXAMPLES=OFF
+            cmake --build "$RUNNER_TEMP/loom-build" --parallel "$(nproc)"
+            cmake --install "$RUNNER_TEMP/loom-build" --prefix "$RUNNER_TEMP/loom-prefix"
+          } 2>&1 | tee "$RUNNER_TEMP/loom.log"
+
+      - name: Configure Zenginev0 against the installed Loom
+        id: configure
+        if: ${{ steps.loom.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          cmake -S "$RUNNER_TEMP/zengine-src" -B "$RUNNER_TEMP/zengine-build" \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_FLAGS_DEBUG=-g0 -DCMAKE_CXX_FLAGS_DEBUG=-g0 \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/loom-prefix" \
+            -DZEN_LOOM_DEV=OFF -DBUILD_TESTING=ON 2>&1 | tee "$RUNNER_TEMP/configure.log"
+
+      # On past a failure, so that the report holds more than the first file that does not compile.
+      - name: Build Zenginev0
+        id: build
+        if: ${{ steps.configure.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 60
+        run: |
+          cmake --build "$RUNNER_TEMP/zengine-build" --parallel "$(nproc)" -- --keep-going \
+            2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Run Zenginev0's own lane
+        id: verify
+        if: ${{ steps.build.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          cmake -DZEN_BUILD_DIR="$RUNNER_TEMP/zengine-build" -DZEN_CTEST_ARGS=-j4 \
+            -P "$RUNNER_TEMP/zengine-src/tests/verify.cmake" 2>&1 | tee "$RUNNER_TEMP/verify.log"
+
+      - name: Say what was found
+        id: say
+        if: ${{ !cancelled() }}
+        env:
+          ZENGINE: ${{ steps.fetch.outputs.sha }}
+          PIN: ${{ steps.fetch.outputs.pin }}
+          FETCH: ${{ steps.fetch.outcome }}
+          LOOM: ${{ steps.loom.outcome }}
+          CONFIGURE: ${{ steps.configure.outcome }}
+          BUILD: ${{ steps.build.outcome }}
+          VERIFY: ${{ steps.verify.outcome }}
+        run: |
+          loom="$(git rev-parse HEAD)"
+          if [ "$FETCH" != success ]; then failed=fetch; found="not tried: Zenginev0 could not be fetched"
+          elif [ "$LOOM" != success ]; then failed=loom; found="not tried: this Loom does not build and install here"
+          elif [ "$CONFIGURE" != success ]; then failed=configure; found="Zenginev0 does not configure with this Loom"
+          elif [ "$BUILD" != success ]; then failed=build; found="Zenginev0 does not build with this Loom"
+          elif [ "$VERIFY" != success ]; then failed=verify; found="Zenginev0 builds with this Loom, and its own lane fails"
+          else failed=""; found="Zenginev0 builds with this Loom and passes its own lane"; fi
+
+          {
+            printf '## %s\n\n' "$found"
+            printf -- '- Loom tried: `%s` (%s)\n' "$loom" "$(git log -1 --format=%cs)"
+            if [ "$FETCH" = success ]; then printf -- '- Zenginev0: `%s`\n' "$ZENGINE"; fi
+            if [ "$FETCH" != success ]; then
+              printf -- '- Zenginev0, and so the Loom it pins: not read.\n'
+            elif [ -z "$PIN" ]; then
+              printf -- '- Zenginev0 names no Loom that it is known to pass with.\n'
+            elif [ "$PIN" = "$loom" ]; then
+              printf -- '- The Loom it pins, the last it is known to pass with, is the one tried.\n'
+            elif ! git merge-base --is-ancestor "$PIN" HEAD 2>/dev/null; then
+              printf -- '- The Loom it pins, the last it is known to pass with: `%s`, ' "$PIN"
+              printf 'which is not in the history of the one tried.\n'
+            else
+              count="$(git rev-list --count --first-parent "$PIN..HEAD")"
+              printf -- '- The Loom it pins, the last it is known to pass with: `%s` (%s)\n' \
+                "$PIN" "$(git log -1 --format=%cs "$PIN")"
+              printf '\nMerged into Loom since the pin, newest first (%s):\n\n```text\n' "$count"
+              git log --first-parent --max-count=50 --format='%H %cs %s' "$PIN..HEAD"
+              if (( count > 50 )); then printf '... and %s before these\n' "$(( count - 50 ))"; fi
+              printf '```\n'
+            fi
+            # The lines that say what went wrong, or the log's last where none is known by its form.
+            log="$RUNNER_TEMP/${failed:-verify}.log"
+            if [ -f "$log" ]; then
+              lines="$(grep -E -e 'error:|undefined reference|CMake Error|\*\*\* ' \
+                -e 'verify: (PASSED|FAILED)|tests passed|\*\*\*(Failed|Exception|Timeout|Not Run)' \
+                -e '\((Failed|Timeout|Not Run|SEGFAULT|Subprocess aborted)\)$' "$log" || true)"
+              if [ -z "$lines" ]; then lines="$(tail -n 40 "$log")"; fi
+              count="$(wc -l <<< "$lines")"
+              if (( count > 40 )); then printf '\nFrom its output, the first 40 of %s lines:\n' "$count"
+              else printf '\nFrom its output:\n'; fi
+              printf '\n```text\n'
+              head -n 40 <<< "$lines" | cut -c 1-300
+              printf '```\n'
+            fi
+          } > "$RUNNER_TEMP/said.md"
+          cat "$RUNNER_TEMP/said.md" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/said.md"
+          if [ -n "$failed" ]; then
+            echo "::warning title=Zenginev0 with Loom's main::$found; the run's summary has the rest"
+          fi
+          end="said-$RANDOM$RANDOM$RANDOM"
+          {
+            if [ -z "$failed" ]; then echo "passed=true"; else echo "passed=false"; fi
+            echo "said<<$end"
+            cat "$RUNNER_TEMP/said.md"
+            echo "$end"
+          } >> "$GITHUB_OUTPUT"
+
+  # ONE ISSUE HOLDS THE FINDINGS: a scheduled run that finds anything but a pass opens it, and while
+  # it is open every scheduled run adds its own, a pass among them, which is when to close it. The
+  # token that may write issues is in this job alone, which checks out and builds nothing. A failure
+  # to write leaves the run green; the summary holds the answer either way.
+  report:
+    name: Say it in the issue
+    needs: try
+    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
+      - name: Open the issue, or add to it
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PASSED: ${{ needs.try.outputs.passed }}
+          SAID: ${{ needs.try.outputs.said }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="The weekly advisory: Zenginev0 with Loom's main"
+          printf '%s\n\nThe run: %s\n' "${SAID:-The run ended before it had an answer.}" "$RUN" > "$RUNNER_TEMP/said.md"
+          open="$(gh issue list --state open --app github-actions --limit 100 --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")"
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body-file "$RUNNER_TEMP/said.md"
+          elif [ "$PASSED" != true ]; then
+            gh issue create --title "$title" --body-file "$RUNNER_TEMP/said.md"
+          else
+            echo "Zenginev0 passes, and no issue is open: nothing to say."
+          fi

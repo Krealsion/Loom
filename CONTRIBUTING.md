@@ -388,6 +388,15 @@ rather than silently emptying itself, and `-DBUILD_TESTING=OFF` is its supported
 configuration. [Night Lab](https://github.com/Krealsion/zen-night-lab) is an independent
 application; what it found is evidence (`docs/evidence/night-lab.md`), not contract.
 
+**The weekly advisory** (`.github/workflows/zengine-weekly.yml`) finds what a consumer would meet on
+taking the newest Loom. [Zenginev0](https://github.com/Krealsion/Zenginev0) builds with the Loom
+commit it pins, so no merge here breaks it, and no check here builds it. Once a week, or when a
+maintainer starts it, the advisory installs Loom's `main`, builds Zenginev0 against it and runs its
+lane. Its summary names both commits, what failed, the pin (the last Loom that Zenginev0 is known to
+pass with) and what has merged since. The run stays green whatever it finds, and a scheduled run that
+finds a failure says it in an open issue. To learn which merge a failure came with, start the
+advisory on one of them: `gh workflow run zengine-weekly.yml -f loom=<commit>`.
+
 ### More traps
 
 - That `Switchboard` has a `pump()` or a `run()`. Neither exists: both read, to an ordinary C++
