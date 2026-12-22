@@ -241,10 +241,9 @@ A check's link ends in its job's id.
 
 - **The change's kind decides what runs.** A documentation-only change runs the attribution,
   change-kind and documentation jobs, and its build jobs show as skipped.
-- **Zengine's current `main` is built against a compiled change**: the job
-  `Loom -> canonical Zengine stranger` installs this Loom and runs Zengine's own lane against it,
-  and takes longest. Its red fails the run, and the pull request says what the change leaves its
-  consumers ([intent, evidence, and architectural fit](../../CONTRIBUTING.md#what-a-change-is-judged-against)).
+- **No program built on Loom is part of the run.** A pull request that changes what an installed
+  Loom offers says what it leaves its consumers
+  ([what a change is judged against](../../CONTRIBUTING.md#what-a-change-is-judged-against)).
 - **The three Windows jobs are advisory**, as their names say: their red does not fail the run,
   and it is still reported.
 - **The merge waits only for the checks `gh pr checks <n> --required` lists.**

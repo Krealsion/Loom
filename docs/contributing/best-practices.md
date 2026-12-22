@@ -240,8 +240,7 @@ the suites `terminal`, `weaver`, `console`, `recorder`, `logger`, `sense` and `o
 ## The installed package and CMake
 
 Laws KERN-05 and POP-03; [consuming Loom](../../README.md#consuming-loom); witnessed by
-`tests/package/run.cmake`, outside the build tree, and by the hosted run's job that builds
-Zengine's `main` against the change.
+`tests/package/run.cmake`, outside the build tree.
 
 - **Among Loom's own lanes, only the package witness reaches Loom through `find_package` alone**,
   so only it catches a requirement the package fails to carry:
