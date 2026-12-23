@@ -58,8 +58,28 @@ void set_nonblocking(socket_t s) {
     u_long mode = 1;
     (void)::ioctlsocket(static_cast<SOCKET>(s), static_cast<long>(FIONBIO), &mode);
 }
-void set_cloexec(socket_t) {} // Windows has no execve; advisory behavior stays untouched
+/// Windows makes a socket inheritable, and a child started with its parent's handles would keep a
+/// listener open after its host is gone: the host, started again, would be refused its own port.
+void set_cloexec(socket_t s) {
+    (void)::SetHandleInformation(reinterpret_cast<HANDLE>(s), HANDLE_FLAG_INHERIT, 0);
+}
 SOCKET native(socket_t s) { return static_cast<SOCKET>(s); } // the native arg type for socket calls
+/// Nothing to set: Windows opens a port again over ended connections by itself. SO_REUSEADDR must
+/// never be set here, where it lets a second program listen on a port already in use, in silence,
+/// and a guest then reaches either one. SO_EXCLUSIVEADDRUSE is documented to refuse a listener on
+/// 127.0.0.1 no more than this does, and to keep its port taken while an accepted connection lives.
+void allow_reopening_at_once(socket_t) {}
+/// Why the bind that just failed was refused, for the person who chose the port.
+const char* bind_refusal() {
+    switch (WSAGetLastError()) {
+    case WSAEADDRINUSE:
+        return "the port is already in use";
+    case WSAEACCES:
+        return "the port is in use by a program that shares it with no other, or reserved by Windows";
+    default:
+        return "bind(127.0.0.1) failed";
+    }
+}
 
 #else
 
@@ -89,6 +109,13 @@ void set_cloexec(socket_t s) {
     }
 }
 int native(socket_t s) { return s; } // on POSIX a socket IS an int fd
+/// Without SO_REUSEADDR a restarted host is refused its own port while a connection of its last
+/// life is in TIME_WAIT. A port something listens on is refused with it all the same.
+void allow_reopening_at_once(socket_t s) {
+    int yes = 1;
+    (void)::setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+}
+const char* bind_refusal() { return "bind(127.0.0.1) failed"; }
 
 #endif
 
@@ -263,15 +290,13 @@ socket_t bridge_listen_tcp(std::uint16_t port, std::string* err) {
         return kInvalidSocket;
     }
     set_cloexec(s);
-    int yes = 1;
-    (void)::setsockopt(native(s), SOL_SOCKET, SO_REUSEADDR,
-                       reinterpret_cast<const char*>(&yes), sizeof(yes));
+    allow_reopening_at_once(s);
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(port);
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // 127.0.0.1 — never expose the bridge off-host
     if (::bind(native(s), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
-        set_err(err, "bind(127.0.0.1) failed");
+        set_err(err, bind_refusal());
         bridge_close(s);
         return kInvalidSocket;
     }

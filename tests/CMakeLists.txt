@@ -44,6 +44,8 @@ set(ZEN_TEST_SOURCES_PORTABLE
     test_history_recorder.cpp
     test_history_logger.cpp
     test_bridge.cpp
+    # Who may listen on a bridge port: one at a time, and again as soon as its host is gone.
+    test_bridge_port.cpp
     test_host_policy.cpp
     test_host_input.cpp
     test_host_reactor.cpp
@@ -91,6 +93,10 @@ add_executable(zen-tests doctest_main.cpp ${ZEN_TEST_SOURCES_PORTABLE})
 # is this lane's, not the documentation lane's (ZEN_COMPILED_READS, tests/text_checks.cmake).
 target_compile_definitions(zen-tests PRIVATE
     "ZEN_TEST_WRITING_A_WEAVE_GUIDE=\"${PROJECT_SOURCE_DIR}/docs/guides/writing-a-weave.md\"")
+# The second process of the `bridge` suite's port cases.
+add_dependencies(zen-tests zen-bridge-host)
+target_compile_definitions(zen-tests PRIVATE
+    "ZEN_TEST_BRIDGE_HOST=\"$<TARGET_FILE:zen-bridge-host>\"")
 
 # The sources actually compiled here, split by how their suites must be LAUNCHED (the
 # sandbox suites need a delegated cgroup scope), and the gates that are actually on. Both
