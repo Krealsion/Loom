@@ -206,6 +206,10 @@ endif() # kernel (Linux always; Windows under LOOM_ENABLE_WINDOWS_KERNEL)
 option(LOOM_ENABLE_WASM
        "Build the kernel's WebAssembly backend (Wasmtime's C API, at LOOM_WASMTIME_DIR)" OFF)
 set(LOOM_WASMTIME_DIR "" CACHE PATH "An unpacked Wasmtime C API release (its include/ and lib/)")
+# For a host that is itself loaded, unloaded and loaded again. Wasmtime starts threads of its own that
+# last as long as the process, so an image that carries it is never unloaded, and each new one
+# brings them again. MSVC's build uses the shared library always.
+option(LOOM_WASMTIME_SHARED "On Linux, link Wasmtime's shared library instead of its archive" OFF)
 if(LOOM_ENABLE_WASM)
     if(NOT TARGET zen-kernel)
         message(FATAL_ERROR "loom: LOOM_ENABLE_WASM is a kernel backend, and this build has no "
@@ -232,6 +236,13 @@ if(LOOM_ENABLE_WASM)
     elseif(WIN32)
         target_link_libraries(zen-kernel PRIVATE "${LOOM_WASMTIME_DIR}/lib/libwasmtime.a"
                               ws2_32 advapi32 userenv ntdll shell32 ole32 bcrypt)
+    elseif(LOOM_WASMTIME_SHARED)
+        # The release's library names itself nothing, so it is found by search and not by its path:
+        # what is linked then asks for `libwasmtime.so`, and not for a file of this machine's.
+        find_package(Threads REQUIRED)
+        target_link_libraries(zen-kernel PRIVATE "-L${LOOM_WASMTIME_DIR}/lib" -l:libwasmtime.so
+                              Threads::Threads ${CMAKE_DL_LIBS} m)
+        set(LOOM_WASMTIME_RUNTIME "${LOOM_WASMTIME_DIR}/lib/libwasmtime.so")
     else()
         find_package(Threads REQUIRED)
         target_link_libraries(zen-kernel PRIVATE "${LOOM_WASMTIME_DIR}/lib/libwasmtime.a"
