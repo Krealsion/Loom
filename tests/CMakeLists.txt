@@ -212,8 +212,10 @@ if(LOOM_ENABLE_WASM AND TARGET zen-kernel)
     else()
         add_dependencies(zen-tests loom-wasm-modules)
     endif()
-    target_sources(zen-tests PRIVATE test_box.cpp test_box_bounds.cpp test_box_hostile.cpp)
-    list(APPEND ZEN_TEST_SOURCES_DIRECT test_box.cpp test_box_bounds.cpp test_box_hostile.cpp)
+    set(ZEN_TEST_SOURCES_BOX test_box.cpp test_box_bounds.cpp test_box_hostile.cpp
+                             test_box_moves.cpp)
+    target_sources(zen-tests PRIVATE ${ZEN_TEST_SOURCES_BOX})
+    list(APPEND ZEN_TEST_SOURCES_DIRECT ${ZEN_TEST_SOURCES_BOX})
     # The bounds cases read each bound from its owner, the backend's own header.
     target_include_directories(zen-tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
     list(APPEND ZEN_POPULATION_GATES box)
@@ -739,6 +741,21 @@ add_library(zen_test_other_loom SHARED other_loom/other_loom.cpp
 target_link_libraries(zen_test_other_loom
     PRIVATE loom zen-switchboard zen-warnings zen-sanitize ${CMAKE_DL_LIBS})
 loom_weave_build_contract(zen_test_other_loom)
+if(LOOM_ENABLE_WASM)
+    # Its own box as well, on what zen-kernel's is built with.
+    target_sources(zen_test_other_loom PRIVATE ${PROJECT_SOURCE_DIR}/src/kernel/wasm_box.cpp)
+    target_compile_definitions(zen_test_other_loom PRIVATE LOOM_ENABLE_WASM=1)
+    target_include_directories(zen_test_other_loom PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_include_directories(zen_test_other_loom SYSTEM PRIVATE "${LOOM_WASMTIME_DIR}/include")
+    target_link_libraries(zen_test_other_loom PRIVATE ${LOOM_WASMTIME_LIBRARIES})
+    if(MSVC)
+        target_link_options(zen_test_other_loom PRIVATE /DELAYLOAD:wasmtime.dll)
+    elseif(NOT WIN32)
+        # Wasmtime is inside this image, and the threads it compiles on never end: the image's code
+        # stays mapped under them when the test closes it.
+        target_link_options(zen_test_other_loom PRIVATE -Wl,-z,nodelete)
+    endif()
+endif()
 add_dependencies(zen-tests zen_test_other_loom)
 target_compile_definitions(zen-tests PRIVATE
     "ZEN_TEST_OTHER_LOOM=\"$<TARGET_FILE:zen_test_other_loom>\"")

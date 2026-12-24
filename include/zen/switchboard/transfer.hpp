@@ -62,6 +62,9 @@ struct WeaveTransfer {
     /// callback (LIFE-06).
     static bool dispatching(const Switchboard& bus) noexcept;
 
+    /// Whether an envelope of this shape can be read where the weave goes; empty: every one can.
+    using Readable = std::function<bool(const Schema&)>;
+
     /// Take off `from` every envelope waiting for `id`, which leaves it next: each addressed to
     /// it or to a role it holds, its copy of each publication, and Loom's notices to it. Each one
     /// is decided on `from` as refused `NoSuchTarget`, in the words "moved to `where`", in the
@@ -76,7 +79,6 @@ struct WeaveTransfer {
     ///
     /// With `readable`, an ordinary one whose shape it answers false for stays too, as one that
     /// could not be read where the weave goes; its turn here then finds the weave gone.
-    using Readable = std::function<bool(const Schema&)>;
     static WaitingEnvelopes take_waiting(Switchboard& from, WeaveId id, const std::string& where,
                                          const Readable& readable = {});
 

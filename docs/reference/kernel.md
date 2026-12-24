@@ -246,7 +246,7 @@ loom::LoadResult lr = target.adopt(door);
 - **Each copy has a mark**, `Kernel::loom_mark()`, 16 hexadecimal digits from the operating system's
   random source. An offer names its maker's, so a Kernel's identity, which another copy may give
   too, is never mistaken for one here.
-- **The door is C** (`zen/kernel/hand_over.h`): a version, its size and two slots, grown as the
+- **The door is C** (`zen/kernel/hand_over.h`): a version, its size and three slots, grown as the
   [dynamic ABI](dynamic-abi.md) is. What the release says of the weave crosses as value bytes,
   which the adopter's own gate admits; a door of another version, one that does not reach its slots,
   or one that says what no gate admits is refused before anything changes.
@@ -265,14 +265,25 @@ loom::LoadResult lr = target.adopt(door);
   shape the weave does not accept has nothing to be read by there: it stays on the giver, whose turn
   finds the weave gone. One the adopter's gate refuses all the same is in `Kernel::taken_in()`, in
   the gate's words, since on the giver it is decided as moved.
-- **A boxed weave** ([below](#a-weave-built-as-a-webassembly-module)) is copied and not moved: its
-  box is a store of the copy of Loom that opened it.
+- **A boxed weave** ([below](#a-weave-built-as-a-webassembly-module)) goes as what its box holds,
+  since the box is a store of the copy of Loom that opened it: between two entries that is its
+  memory, which crosses byte for byte, and what the host keeps beside it, its last held state and
+  the reloads its traps spent. The adopter opens the same module, by its bytes, and has it run on in
+  a box of its own; the giver's box ends as it lets the weave go. The adopter's grant bounds the
+  memory: more than it gives is refused. Refused too, and copied instead where the host asks for
+  that, are a quarantined box and a module that keeps more than its memory from one entry to the
+  next: a global its code changes beside the stack pointer, which no module built by
+  `loom_wasm_weave` has. A module that changes its own function table is not found out, and has its
+  file's table there.
 - `Kernel::given_away()` and `loom.kernel.Adopted` say which copy the other Kernel is in: a mark
   beside its identity, and in `Adopted.giver` the mark, a slash and the identity.
 
 An image that carries a Loom and is closed while the process goes on is built under
 [the weave's build contract](#the-weave-build-contract), every object in it, as a weave's is, or on
-ELF it stays resident and shares static objects with the next one.
+ELF it stays resident and shares static objects with the next one. One with the WebAssembly backend
+calls `let_go_of_modules()` before it is closed, or the runtime it made is left behind; and where
+Wasmtime is linked into the image itself, as everywhere but under MSVC, the image is linked so that
+its code stays mapped (`-z nodelete`), since the threads Wasmtime compiles on never end.
 
 ## Role truth
 
@@ -445,12 +456,12 @@ never read again.
 Wasmtime runs with explicit checks rather than signal handlers, so the backend installs no
 handler in the host's process.
 
-**Lifetime.** One engine and one linker serve the process and are never torn down. A compiled
-module is shared by every image opened from the same bytes (their SHA-256), and the last
-`kBoxModulesKept` stay compiled after their images close, so unloading a module and loading it
-again compiles nothing. Each instance owns one store. `kernel_lifetime_counts()` counts the
-modules compiled and the stores opened and closed; a module's open and close count as a
-library's.
+**Lifetime.** One engine and one linker serve a copy of Loom. A compiled module is shared by
+every image opened from the same bytes (their SHA-256), and the last `kBoxModulesKept` stay
+compiled after their images close, so unloading a module and loading it again compiles nothing.
+`let_go_of_modules()` lets go of them and of the engine when no image or weave holds a module;
+nothing else does. Each instance owns one store. `kernel_lifetime_counts()` counts the modules
+compiled and the stores opened and closed; a module's open and close count as a library's.
 
 The bounds above are named, not copied: `src/kernel/wasm_box.hpp` owns each value, and
 [bounds](bounds.md#a-boxed-weave-loom_enable_wasm) states them.

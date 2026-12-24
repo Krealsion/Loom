@@ -286,6 +286,51 @@ public:
 #endif
     }
 
+    /// What a boxed instance holds, for a box of another copy of Loom, and a box here that holds
+    /// it (wasm_box.hpp); for a library's, and in a build without the backend, refused.
+    bool carry(const void* instance, detail::HandOverBox& beside, std::string& memory,
+               std::string& why) const {
+#if defined(LOOM_ENABLE_WASM)
+        if (module_) {
+            detail::BoxCarried out;
+            if (!detail::box_carry(instance, out, why)) {
+                return false;
+            }
+            beside = {out.digest,        out.weave, out.reloads, out.have_good,
+                      detail::as_field(out.last_good), out.made,
+                      detail::as_field(out.made_with)};
+            memory = std::move(out.memory);
+            return true;
+        }
+#endif
+        (void)instance, (void)beside, (void)memory;
+        why = "it runs in no box";
+        return false;
+    }
+    void* settle(const detail::HandOverBox& beside, std::string memory, std::string& why) const {
+#if defined(LOOM_ENABLE_WASM)
+        if (module_) {
+            detail::BoxCarried from;
+            from.digest = beside.digest;
+            from.memory = std::move(memory);
+            from.weave = static_cast<std::int32_t>(beside.weave);
+            from.reloads = beside.reloads;
+            from.last_good = detail::from_field(beside.last_good);
+            from.have_good = beside.have_good;
+            from.made_with = detail::from_field(beside.made_with);
+            from.made = beside.made;
+            void* const instance = detail::box_settle(module_, from, why);
+            if (instance != nullptr) {
+                ++ledger().instances_created;
+            }
+            return instance;
+        }
+#endif
+        (void)beside, (void)memory;
+        why = "the image there is no module";
+        return nullptr;
+    }
+
     /// The descriptor this image's instances are driven through, as this host reads it, or null
     /// with `error` set. A library's is read once and kept here, with the image it describes.
     const ZenWeaveAbi* abi(std::string& error) const {
@@ -1418,6 +1463,14 @@ KernelLifetimeCounts kernel_lifetime_counts() noexcept {
     return counts;
 }
 
+bool let_go_of_modules() {
+#if defined(LOOM_ENABLE_WASM)
+    return detail::box_rest();
+#else
+    return true;
+#endif
+}
+
 namespace {
 
 /// The Kernels of this copy of Loom, by identity, and the one lock under which any Kernel's
@@ -1502,6 +1555,8 @@ struct Crossing {
     Kernel* ready(const char* offered, std::string& why) const;
     ZenStatus open(const char* offered, ZenRunningWeave* running, std::string& release,
                    std::string& why) const;
+    ZenStatus box(const char* offered, std::string& beside, std::string& memory,
+                  std::string& why) const;
     ZenStatus take(const char* offered, std::uint64_t adopter, const std::string& adopter_loom,
                    const std::string& where, std::string& waiting, std::string& why);
 };
@@ -2319,11 +2374,6 @@ bool Kernel::release_as(ReleaseKind kind, const std::string& name, const Adoptio
         said = "the offer is empty";
         return false;
     }
-    if (elsewhere && kind == ReleaseKind::Move && it->second.lib->boxed()) {
-        said = "'" + name + "' runs in a box of this copy of Loom, which does not go to another "
-               "with it: it is copied there, not moved";
-        return false;
-    }
     if (!elsewhere && offer.kernel == identity_) {
         said = "the offer is this Kernel's own: a weave is released to another Kernel";
         return false;
@@ -2455,8 +2505,8 @@ LoadResult Kernel::adopt(Released&& released) {
 }
 
 LoadResult Kernel::mount_running(const std::string& name, const std::vector<std::string>& roles,
-                                 const std::string& path, const ZenWeaveAbi& running,
-                                 void* instance, const ReadMaking& made, HostAdapter*& mounted) {
+                                 const std::string& path, const Running& running,
+                                 const ReadMaking& made, HostAdapter*& mounted) {
     Grant grant;
     const BuildIdentity build(path);
     {
@@ -2478,8 +2528,9 @@ LoadResult Kernel::mount_running(const std::string& name, const std::vector<std:
     if (abi == nullptr) {
         return {false, {}, error};
     }
-    if (abi->create != running.create || abi->destroy != running.destroy ||
-        abi->handle != running.handle || abi->snapshot != running.snapshot) {
+    if (running.abi != nullptr &&
+        (abi->create != running.abi->create || abi->destroy != running.abi->destroy ||
+         abi->handle != running.abi->handle || abi->snapshot != running.abi->snapshot)) {
         return {false, {}, "the image at " + path + " is not the one '" + name +
                                "' runs: its code is elsewhere"};
     }
@@ -2487,7 +2538,15 @@ LoadResult Kernel::mount_running(const std::string& name, const std::vector<std:
     if (!made(*lib, abi, made_with, error)) {
         return {false, {}, "adoption refused: " + error};
     }
+    // A box holds what the giver's held, and is this Kernel's own from the start.
+    const bool ours = running.box != nullptr;
+    void* const instance = ours ? lib->settle(*running.box, std::move(*running.memory), error)
+                                : running.instance;
+    if (instance == nullptr) {
+        return {false, {}, "adoption refused: " + error};
+    }
     std::unique_ptr<HostAdapter> adapter;
+    bool adapted = false;
     try {
         Manifest mf = reconstruct(abi, instance);
         {
@@ -2506,17 +2565,25 @@ LoadResult Kernel::mount_running(const std::string& name, const std::vector<std:
         adapter = std::make_unique<HostAdapter>(abi, instance, lib, std::move(mf.accepted),
                                                 std::move(mf.state), &bus_, std::move(mf.claims),
                                                 std::move(mf.emits), std::move(mf.provides));
+        adapted = true;
         HostAdapter* const raw = adapter.get();
         // Until its giver lets it go the instance stays the giver's: a refused registration
         // destroys the adapter and must leave the weave whole.
-        raw->give_up();
+        if (!ours) {
+            raw->give_up();
+        }
         const loom::WeaveId id = bus_.register_weave(std::move(adapter), std::move(grant), roles);
         libs_.emplace(name, Loaded{name, std::move(lib), abi, raw, id, std::move(mf.schemas),
                                    std::move(baseline), std::move(made_with), path});
         mounted = raw;
         return {true, id, ""};
     } catch (const std::exception& e) {
-        adapter.reset(); // keeps the instance: it was given up above, or never reached an adapter
+        // A giver's instance is kept: it was given up above, or never reached an adapter. A box of
+        // this Kernel's own goes, by the adapter that has it or here.
+        adapter.reset();
+        if (ours && !adapted) {
+            destroy_instance(abi, instance);
+        }
         return {false, {}, std::string("adoption refused: ") + e.what()};
     }
 }
@@ -2534,7 +2601,7 @@ LoadResult Kernel::adopt_move(Kernel& giver, const std::string& name,
     HostAdapter* const leaving = from.adapter;
     HostAdapter* raw = nullptr;
     const LoadResult mounted = mount_running(
-        name, roles, from.path, *from.abi, leaving->instance(),
+        name, roles, from.path, Running{from.abi, leaving->instance()},
         [&from](const LoadedLibrary&, const ZenWeaveAbi*, std::optional<Value>& made,
                 std::string&) {
             made = from.made_with;
@@ -2640,6 +2707,24 @@ static ZenStatus zen_crossing_take(void* ctx, const char* number, std::uint64_t 
     return st;
 }
 
+static ZenStatus zen_crossing_box(void* ctx, const char* number, ZenByteSink beside,
+                                  ZenByteSink memory, ZenByteSink why) {
+    return seam_guarded([&]() -> ZenStatus {
+        std::string said;
+        std::string held;
+        std::string words;
+        const ZenStatus st =
+            static_cast<const detail::Crossing*>(ctx)->box(number, said, held, words);
+        if (st == ZEN_OK) {
+            write_to(beside, said);
+            write_to(memory, held);
+        } else {
+            write_to(why, words);
+        }
+        return st;
+    });
+}
+
 } // extern "C"
 
 namespace detail {
@@ -2661,6 +2746,7 @@ std::shared_ptr<Crossing> Crossing::of(std::uint64_t giver, const std::string& n
                 made->door.offer_digest);
     made->door.open = &zen_crossing_open;
     made->door.take = &zen_crossing_take;
+    made->door.box = &zen_crossing_box;
     return made;
 }
 
@@ -2724,11 +2810,29 @@ ZenStatus Crossing::open(const char* offered, ZenRunningWeave* running, std::str
     } else if (running == nullptr || !ZEN_ABI_REACHES(running, ZenRunningWeave, instance)) {
         why = "the adopter names no place for the running weave";
         return ZEN_ERR_REFUSED;
+    } else if (rec.lib->boxed()) {
+        said.boxed = true;
     } else {
         running->abi = rec.abi;
         running->instance = rec.adapter->instance();
     }
     release = bytes_of(said);
+    return ZEN_OK;
+}
+
+ZenStatus Crossing::box(const char* offered, std::string& beside, std::string& memory,
+                        std::string& why) const {
+    Kernel* const from = ready(offered, why);
+    if (from == nullptr) {
+        return ZEN_ERR_REFUSED;
+    }
+    const Kernel::Loaded& rec = from->libs_.at(name);
+    HandOverBox said;
+    if (!rec.lib->carry(rec.adapter->instance(), said, memory, why)) {
+        why = "'" + name + "' does not go as it runs: " + why;
+        return ZEN_ERR_REFUSED;
+    }
+    beside = bytes_of(said);
     return ZEN_OK;
 }
 
@@ -2749,7 +2853,9 @@ ZenStatus Crossing::take(const char* offered, std::uint64_t adopter,
         waiting = WeaveTransfer::copy_waiting(from->bus_, was, readable);
     } else {
         waiting = WeaveTransfer::take_waiting(from->bus_, was, where, readable);
-        leaving->give_up();
+        if (!from->libs_.at(name).lib->boxed()) {
+            leaving->give_up(); // a box is this Kernel's own, and ends here
+        }
         std::unique_ptr<loom::Weave> left = from->bus_.unregister_weave(was);
         left.reset(); // the giver's adapter goes, with its record; the instance is the adopter's
         from->forget(name);
@@ -2909,13 +3015,34 @@ bool let_go(const ZenHandOver& door, const std::string& number, std::uint64_t ad
 LoadResult Kernel::move_between(const ZenHandOver& door, const std::string& number,
                                 const detail::HandOverRelease& said,
                                 const ZenRunningWeave& running, std::string& waiting) {
-    if (running.abi == nullptr || running.instance == nullptr ||
-        !ZEN_ABI_REACHES(running.abi, ZenWeaveAbi, handle)) {
+    Running runs{running.abi, running.instance};
+    detail::HandOverBox beside;
+    HostBytes memory;
+    if (said.boxed) {
+        HostBytes bytes;
+        HostBytes words;
+        std::string why;
+        if (!ZEN_ABI_REACHES(&door, ZenHandOver, box) || door.box == nullptr) {
+            return {false, {}, "the giver's copy of Loom does not say what '" + said.name +
+                                   "' holds in its box"};
+        }
+        if (door.box(door.ctx, number.c_str(), ZenByteSink{&bytes, &zen_host_sink},
+                     ZenByteSink{&memory, &zen_host_sink},
+                     ZenByteSink{&words, &zen_host_sink}) != ZEN_OK) {
+            return {false, {}, "the giver refuses: " + words.bytes};
+        }
+        if (bytes.lost || memory.lost || !detail::read(bytes.bytes, beside, why)) {
+            return {false, {}, "what the giver says of the box does not pass this Kernel's gate: " +
+                                   why};
+        }
+        runs = Running{nullptr, nullptr, &beside, &memory.bytes};
+    } else if (running.abi == nullptr || running.instance == nullptr ||
+               !ZEN_ABI_REACHES(running.abi, ZenWeaveAbi, handle)) {
         return {false, {}, "the release of '" + said.name + "' names no running weave"};
     }
     HostAdapter* raw = nullptr;
     const LoadResult mounted = mount_running(
-        said.name, said.roles, said.path, *running.abi, running.instance,
+        said.name, said.roles, said.path, runs,
         [&said](const LoadedLibrary& lib, const ZenWeaveAbi* abi, std::optional<Value>& made,
                 std::string& error) {
             std::string declared;
@@ -2931,7 +3058,8 @@ LoadResult Kernel::move_between(const ZenHandOver& door, const std::string& numb
     std::string why;
     if (!let_go(door, number, identity_, said.name, waiting, why)) {
         // As if it had never been mounted. The record goes first, while its adapter is there to
-        // be detached; the adapter goes without the instance, which is its giver's.
+        // be detached; the adapter goes without a library's instance, which is its giver's, and
+        // with a box, which was made here.
         forget(said.name);
         bus_.unregister_weave(mounted.id).reset();
         return {false, {}, why};

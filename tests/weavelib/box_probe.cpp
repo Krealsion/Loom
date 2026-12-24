@@ -19,6 +19,7 @@
 #include <new>
 #include <string>
 #include <time.h>
+#include <vector>
 
 using namespace loom;
 using namespace box_probe;
@@ -44,6 +45,22 @@ box_reach(std::int32_t);
 
 volatile std::int64_t g_spin = 0;
 char* volatile g_grown = nullptr; // escapes, so the allocation is not elided
+
+std::int64_t hold(std::int64_t more) {
+    static std::vector<std::string> held;
+    if (more > 0) {
+        held.emplace_back(static_cast<std::size_t>(more), static_cast<char>('a' + held.size() % 26));
+    }
+    std::int64_t bytes = 0;
+    for (std::size_t i = 0; i < held.size(); ++i) {
+        const char written = static_cast<char>('a' + i % 26);
+        if (held[i].front() != written || held[i].back() != written) {
+            return -1;
+        }
+        bytes += static_cast<std::int64_t>(held[i].size());
+    }
+    return bytes;
+}
 #endif
 
 class BoxProbe final : public WeaveBase<BoxProbe, BoxProbeState, Accept<BoxPing>, Emit<BoxPong>> {
@@ -83,6 +100,10 @@ public:
         if (p.seq == kName) {
             const std::string role(static_cast<std::size_t>(p.size), 'r');
             (void)box_send_to_role_raw(role.c_str(), 0, 0, nullptr, 0, nullptr);
+        }
+        if (p.seq == kHold) {
+            (void)mail.answer(BoxPong{p.seq, hold(p.size)});
+            return;
         }
         if (p.seq == kExit) {
             std::exit(kExitStatus);

@@ -30,6 +30,7 @@ struct HandOverRelease {
     std::string loom;  ///< that copy's mark
     loom::Bytes made_with; ///< the value it was made with, in its canonical bytes, or none
     loom::Bytes state;     ///< a copy's: the original's snapshot
+    bool boxed = false;    ///< a move's: it runs in a box, which goes by the door's `box`
 
     using ZenSelf = HandOverRelease;
     static constexpr const char* zen_name = "loom.kernel.HandOverRelease";
@@ -38,7 +39,28 @@ struct HandOverRelease {
     static auto zen_fields() {
         return std::make_tuple(ZEN_FIELD(name), ZEN_FIELD(kind), ZEN_FIELD(path), ZEN_FIELD(roles),
                                ZEN_FIELD(giver), ZEN_FIELD(loom), ZEN_FIELD(made_with),
-                               ZEN_FIELD(state));
+                               ZEN_FIELD(state), ZEN_FIELD(boxed));
+    }
+};
+
+/// What the giver keeps beside a box's memory (`BoxCarried`), which itself crosses as it is.
+struct HandOverBox {
+    std::string digest;
+    std::int64_t weave = 0;
+    std::int64_t reloads = 0;
+    bool have_good = false;
+    loom::Bytes last_good;
+    bool made = false;
+    loom::Bytes made_with;
+
+    using ZenSelf = HandOverBox;
+    static constexpr const char* zen_name = "loom.kernel.HandOverBox";
+    static constexpr std::uint32_t zen_version = 1;
+    template <int ZenLazy = 0>
+    static auto zen_fields() {
+        return std::make_tuple(ZEN_FIELD(digest), ZEN_FIELD(weave), ZEN_FIELD(reloads),
+                               ZEN_FIELD(have_good), ZEN_FIELD(last_good), ZEN_FIELD(made),
+                               ZEN_FIELD(made_with));
     }
 };
 

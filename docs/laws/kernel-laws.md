@@ -246,7 +246,8 @@ MEANS
   its own handler (LIFE-06);
 - all of this holds between Kernels of two copies of Loom in the process: the release crosses by a
   C door that answers only to the offer's number, which it does not show, and what it says is
-  admitted by the adopter's gate.
+  admitted by the adopter's gate. A boxed weave goes there as its box's memory, byte for byte, into
+  a box the adopter opened from the same module's bytes, within the memory the adopter grants.
 
 DOES NOT MEAN
 - that the giver's grant comes with it: its baseline on the adopter is the adopter's policy's, at
@@ -275,4 +276,6 @@ moved, and no release or adoption from inside the weave's own handler or while a
 `Kernel::adopt(const ZenHandOver*)` (`zen/kernel/hand_over.h`); suite `between_looms`: the same
 between a program and a library that each hold a Loom, the weave serving on once its giver's library
 is closed, a stranger in either copy told nothing, a giver that keeps the weave after all, and doors
-of another version, without slots, or saying what no Loom says, each refused with nothing changed.
+of another version, without slots, or saying what no Loom says, each refused with nothing changed;
+and in suite `box` (`tests/test_box_moves.cpp`) the same for a boxed weave: what it holds beside its
+state is there, and a box's memory or what is said beside it that no box holds is refused.

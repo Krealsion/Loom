@@ -7,7 +7,7 @@
 // of two Kernels of one copy is held here of two that share no object, and the door between them
 // is given what no Loom would say.
 
-#include "other_loom/other_loom.h"
+#include "other_loom/other_image.hpp"
 #include "switchboard_fixtures.hpp"
 #include "weavelib/ask_protocol.hpp"
 #include "weavelib/made_protocol.hpp"
@@ -29,115 +29,11 @@
 #include <utility>
 #include <vector>
 
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
-#include <dlfcn.h>
-#endif
-
 using namespace loom;
+using namespace other_loom;
 using namespace sbfx;
 
 namespace {
-
-/// The library with the other copy of Loom, open while a case holds it.
-class OtherImage {
-public:
-    OtherImage() {
-#if defined(_WIN32)
-        library_ = ::LoadLibraryA(ZEN_TEST_OTHER_LOOM);
-        REQUIRE(library_ != nullptr);
-        const auto get = reinterpret_cast<OtherLoomFn>(
-            reinterpret_cast<void*>(::GetProcAddress(library_, "zen_test_other_loom")));
-#else
-        library_ = ::dlopen(ZEN_TEST_OTHER_LOOM, RTLD_NOW | RTLD_LOCAL);
-        REQUIRE_MESSAGE(library_ != nullptr, ::dlerror());
-        const auto get = reinterpret_cast<OtherLoomFn>(::dlsym(library_, "zen_test_other_loom"));
-#endif
-        REQUIRE(get != nullptr);
-        api = get();
-    }
-    ~OtherImage() { close(); }
-    OtherImage(const OtherImage&) = delete;
-    OtherImage& operator=(const OtherImage&) = delete;
-
-    void close() {
-        if (library_ != nullptr) {
-#if defined(_WIN32)
-            ::FreeLibrary(library_);
-#else
-            ::dlclose(library_);
-#endif
-        }
-        library_ = nullptr;
-        api = nullptr;
-    }
-
-    const OtherLoomApi* api = nullptr;
-
-private:
-#if defined(_WIN32)
-    HMODULE library_ = nullptr;
-#else
-    void* library_ = nullptr;
-#endif
-};
-
-/// A bus and a Kernel of the other copy.
-class Other {
-public:
-    explicit Other(OtherImage& image, int speaks = 1) : api(image.api), o(api->make(speaks)) {}
-    ~Other() { gone(); }
-    Other(const Other&) = delete;
-    Other& operator=(const Other&) = delete;
-    void gone() {
-        if (o != nullptr) {
-            api->drop(o);
-        }
-        o = nullptr;
-    }
-
-    std::string offer() const { return said([this](OtherWords* w) { api->offer(o, w); }); }
-    /// "" when it took it, else why not.
-    std::string adopts(const ZenHandOver* door) const {
-        OtherWords why{};
-        return api->adopt(o, door, &why) != 0 ? std::string() : std::string(why.text);
-    }
-    void loads_at_three(const char* name = "t") const {
-        OtherWords why{};
-        REQUIRE_MESSAGE(api->load(o, name, ZEN_SO_WEAVE, "counter", &why) != 0, why.text);
-        for (int i = 0; i < 3; ++i) {
-            api->ping(o, name, 1);
-        }
-        api->turn(o);
-        REQUIRE(api->count(o, name) == 3);
-    }
-    const ZenHandOver* releases(const std::string& offer, bool copy = false,
-                                std::string* why = nullptr) const {
-        OtherWords words{};
-        const ZenHandOver* door = api->release(o, "t", offer.c_str(), copy ? 1 : 0, &words);
-        if (why != nullptr) {
-            *why = words.text;
-        } else {
-            REQUIRE_MESSAGE(door != nullptr, words.text);
-        }
-        return door;
-    }
-    static std::string said(const std::function<void(OtherWords*)>& ask) {
-        OtherWords w{};
-        ask(&w);
-        return w.text;
-    }
-
-    const OtherLoomApi* api;
-    OtherLoom* o;
-};
 
 std::int64_t count_of(Switchboard& bus, WeaveId id) {
     Admission a = admit(parse(bus.snapshot_bytes(id)), counter_schema());
@@ -189,87 +85,6 @@ struct Here {
         CHECK(count_of(bus, t) == count + 1);
     }
 };
-
-bool has(const std::string& text, const std::string& part) {
-    return text.find(part) != std::string::npos;
-}
-
-/// A door that answers from another one, with what a case puts in its place.
-struct Forged {
-    ZenHandOver door{};
-    const ZenHandOver* real = nullptr;
-    std::function<std::string(std::string)> release; ///< the release's bytes, changed
-    std::function<std::string(std::string)> waiting;
-    std::function<void(ZenRunningWeave*)> running;
-    std::string refuses_take; ///< words, instead of letting go
-    int opened = 0;
-    int taken = 0;
-    std::string asked_with; ///< the number it was last named
-
-    explicit Forged(const ZenHandOver* from) : door(*from), real(from) {
-        door.ctx = this;
-        door.open = [](void* ctx, const char* number, ZenRunningWeave* at, ZenByteSink out,
-                       ZenByteSink why) {
-            auto* self = static_cast<Forged*>(ctx);
-            ++self->opened;
-            self->asked_with = number;
-            std::string bytes;
-            const ZenStatus st = self->real->open(self->real->ctx, number, at,
-                                                  ZenByteSink{&bytes, &keep}, why);
-            if (st == ZEN_OK) {
-                write(out, self->release ? self->release(bytes) : bytes);
-                if (self->running) {
-                    self->running(at);
-                }
-            }
-            return st;
-        };
-        door.take = [](void* ctx, const char* number, std::uint64_t to, const char* loom,
-                       const char* where, ZenByteSink out, ZenByteSink why) {
-            auto* self = static_cast<Forged*>(ctx);
-            ++self->taken;
-            if (!self->refuses_take.empty()) {
-                write(why, self->refuses_take);
-                return static_cast<ZenStatus>(ZEN_ERR_REFUSED);
-            }
-            std::string bytes;
-            const ZenStatus st = self->real->take(self->real->ctx, number, to, loom, where,
-                                                  ZenByteSink{&bytes, &keep}, why);
-            if (st == ZEN_OK) {
-                write(out, self->waiting ? self->waiting(bytes) : bytes);
-            }
-            return st;
-        };
-    }
-
-    static void keep(void* ctx, const std::uint8_t* data, std::size_t len) {
-        static_cast<std::string*>(ctx)->append(reinterpret_cast<const char*>(data), len);
-    }
-    static void write(ZenByteSink out, const std::string& bytes) {
-        out.write(out.ctx, reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
-    }
-};
-
-/// A release's bytes with one field put another way: the shape is spelled out here on purpose, so
-/// a drift in the kernel's own definition of what crosses is a red case and not a silent one.
-std::string with_field(const std::string& bytes, const char* field, Cell value) {
-    static const auto shape =
-        SchemaBuilder("loom.kernel.HandOverRelease", 1)
-            .field("name", Kind::Text)
-            .field("kind", Kind::Text)
-            .field("path", Kind::Text)
-            .list("roles", type_of(Kind::Text))
-            .field("giver", Kind::Text)
-            .field("loom", Kind::Text)
-            .field("made_with", Kind::Bytes)
-            .field("state", Kind::Bytes)
-            .build();
-    Admission a = admit(parse(bytes), shape);
-    REQUIRE_MESSAGE(a.ok(), a.first_error().message());
-    Value v = std::move(a).value();
-    v.set(field, std::move(value));
-    return serialize(v);
-}
 
 } // namespace
 
@@ -527,6 +342,8 @@ TEST_CASE("a release names the weave as it was: reloaded or unloaded since, or i
     CHECK(has(other.adopts(r.between_looms()), "no longer runs the weave it released as 't'"));
     here.check_kept(3);
     r = here.release(other.offer());
+    here.bus.kill(here.kernel.weave_id("t")); // the same weave, and dead
+    CHECK(has(other.adopts(r.between_looms()), "no longer runs the weave it released as 't'"));
     here.kernel.unload("t");
     CHECK(has(other.adopts(r.between_looms()), "no longer runs the weave it released as 't'"));
 
@@ -535,6 +352,71 @@ TEST_CASE("a release names the weave as it was: reloaded or unloaded since, or i
     soon_gone.reset();
     CHECK(has(other.adopts(of_the_gone.between_looms()), "is gone"));
     CHECK(image.api->holds(other.o, "t") == 0);
+}
+
+TEST_CASE("a door gives what it is of once: a second taking of a copy is refused, by the right "
+          "number too") {
+    OtherImage image;
+    Other other(image);
+    Here here;
+    Released r = here.release(other.offer(), ReleaseKind::Copy);
+    Forged forged(r.between_looms());
+    const ZenHandOver* const door = r.between_looms(); // good while `r` lives
+    REQUIRE(other.adopts(&forged.door) == "");
+    REQUIRE(forged.asked_with.size() == 32);
+    CHECK(r.between_looms() == nullptr);
+    std::string told;
+    std::string why;
+    CHECK(door->take(door->ctx, forged.asked_with.c_str(), 1, "", "nowhere",
+                     ZenByteSink{&told, &Forged::keep},
+                     ZenByteSink{&why, &Forged::keep}) == ZEN_ERR_REFUSED);
+    CHECK(told.empty());
+    CHECK(why == "'t' was adopted already");
+    CHECK(here.kernel.given_away().size() == 1);
+    here.check_kept(3);
+}
+
+TEST_CASE("an adopter that names no place for the running weave, or one too small, is refused") {
+    OtherImage image;
+    Other other(image);
+    Here here;
+    Released r = here.release(other.offer());
+    const ZenHandOver* const door = r.between_looms();
+    Forged forged(door);
+    forged.refuses_take = "not yet";
+    REQUIRE_FALSE(other.adopts(&forged.door).empty());
+    REQUIRE(forged.asked_with.size() == 32);
+    ZenRunningWeave cut{offsetof(ZenRunningWeave, instance), nullptr, nullptr};
+    for (ZenRunningWeave* const at : {static_cast<ZenRunningWeave*>(nullptr), &cut}) {
+        std::string told;
+        std::string why;
+        CHECK(door->open(door->ctx, forged.asked_with.c_str(), at,
+                         ZenByteSink{&told, &Forged::keep},
+                         ZenByteSink{&why, &Forged::keep}) == ZEN_ERR_REFUSED);
+        CHECK(told.empty());
+        CHECK(why == "the adopter names no place for the running weave");
+        CHECK(cut.instance == nullptr);
+    }
+    here.check_kept(3);
+}
+
+TEST_CASE("an offer that a Kernel of its maker's copy has released to is not open to another copy") {
+    OtherImage image;
+    Other other(image);
+    other.loads_at_three();
+    Here here(false);
+    Here beside;
+    const AdoptionOffer offer = here.kernel.offer_adoption();
+    Released first;
+    std::string why;
+    REQUIRE_MESSAGE(beside.kernel.release("t", offer, &first, &why), why);
+    const ZenHandOver* const door = other.releases(offer.text());
+    LoadResult lr = here.kernel.adopt(door);
+    CHECK_FALSE(lr.ok);
+    CHECK(has(lr.error, "no offer that is open here"));
+    CHECK(image.api->holds(other.o, "t") != 0);
+    lr = here.kernel.adopt(std::move(first));
+    CHECK_MESSAGE(lr.ok, lr.error);
 }
 
 // ---- whole or not at all ---------------------------------------------------------------------
@@ -556,9 +438,12 @@ TEST_CASE("an adopter in another copy of Loom that refuses, by its policy, a nam
     Other strict(image, 2);
     CHECK(has(refused_by(strict), "admits nothing"));
     CHECK(image.api->holds(strict.o, "t") == 0);
+    Other deaf(image, 3); // the image is opened, and the weave is not mounted
+    CHECK(has(refused_by(deaf), "lets it say nothing it says"));
+    CHECK(image.api->holds(deaf.o, "t") == 0);
     Other holder(image);
     CHECK(image.api->hold_role(holder.o, "counter") != 0);
-    CHECK(has(refused_by(holder), "'counter'"));
+    CHECK(has(refused_by(holder), "the role 'counter', which is held here"));
     CHECK(image.api->holds(holder.o, "t") == 0);
     Other namesake(image);
     OtherWords why{};
@@ -847,6 +732,29 @@ TEST_CASE("a release that says what no gate admits, names no weave, no kind or n
     CHECK(count_of(here.bus, lr.id) == 3);
 }
 
+TEST_CASE("a copy whose state does not pass the adopter's gate is refused, and is not left there") {
+    OtherImage image;
+    Other other(image);
+    other.loads_at_three();
+    Here here(false);
+    const ZenHandOver* const door =
+        other.releases(here.kernel.offer_adoption().text(), /*copy=*/true);
+    Forged forged(door);
+    for (const std::string& state : {std::string("no value"), serialize(ping(1))}) {
+        forged.release = [&state](const std::string& s) {
+            return with_field(s, "state", Cell::bytes(Bytes(state.begin(), state.end())));
+        };
+        const LoadResult lr = here.kernel.adopt(&forged.door);
+        CHECK_FALSE(lr.ok);
+        CHECK(has(lr.error, "gate refused the original's state"));
+        CHECK_FALSE(here.kernel.is_loaded("t"));
+        CHECK(forged.taken == 0);
+    }
+    const LoadResult lr = here.kernel.adopt(door);
+    REQUIRE_MESSAGE(lr.ok, lr.error);
+    CHECK(count_of(here.bus, lr.id) == 3);
+}
+
 TEST_CASE("what waited for a weave and does not pass the adopter's gate is not delivered, and the "
           "adopter says so") {
     OtherImage image;
@@ -863,6 +771,88 @@ TEST_CASE("what waited for a weave and does not pass the adopter's gate is not d
     CHECK(has(here.kernel.taken_in()[0].refused[0], "could not be read"));
     here.bus.drain_until_idle();
     CHECK(count_of(here.bus, lr.id) == 3);
+}
+
+/// What waits, as a giver says it: one Ping under each notice named, the shapes spelled out here.
+std::string waiting_pings(const std::vector<std::int64_t>& notices, const std::string& payload) {
+    const auto envelope = SchemaBuilder("loom.kernel.HandOverEnvelope", 1)
+                              .field("role", Kind::Text)
+                              .field("notice", Kind::Int)
+                              .field("correlation", Kind::Int)
+                              .field("payload", Kind::Bytes)
+                              .build();
+    const auto ask = SchemaBuilder("loom.kernel.HandOverAsk", 1)
+                         .field("attempt", Kind::Int)
+                         .field("target", Kind::Int)
+                         .field("role", Kind::Text)
+                         .field("shape", Kind::Text)
+                         .field("version", Kind::Int)
+                         .field("correlation", Kind::Int)
+                         .build();
+    const auto waiting = SchemaBuilder("loom.kernel.HandOverWaiting", 1)
+                             .list("envelopes", type_message(envelope))
+                             .list("ended", type_message(ask))
+                             .build();
+    Cell::Array all;
+    for (const std::int64_t notice : notices) {
+        Value one(envelope);
+        one.set("role", Cell::text(""));
+        one.set("notice", Cell::integer(notice));
+        one.set("correlation", Cell::integer(0));
+        one.set("payload", Cell::bytes(Bytes(payload.begin(), payload.end())));
+        all.push_back(Cell::message(std::move(one)));
+    }
+    Value said(waiting);
+    said.set("envelopes", Cell::list(std::move(all)));
+    said.set("ended", Cell::list({}));
+    return serialize(said);
+}
+
+TEST_CASE("an envelope from another copy of Loom that says it is an answer, or what no Loom says, is "
+          "not delivered") {
+    OtherImage image;
+    Other other(image);
+    other.loads_at_three();
+    Here here(false);
+    Forged forged(other.releases(here.kernel.offer_adoption().text()));
+    const auto answer = static_cast<std::int64_t>(Provenance::Kind::Answer);
+    const auto activation = static_cast<std::int64_t>(Provenance::Kind::Activation);
+    const std::string good = serialize(ping(1));
+    forged.waiting = [&](const std::string&) {
+        return waiting_pings({0, answer, activation, 5, -1, 0}, good);
+    };
+    const LoadResult lr = here.kernel.adopt(&forged.door);
+    REQUIRE_MESSAGE(lr.ok, lr.error);
+    here.bus.drain_until_idle();
+    CHECK(count_of(here.bus, lr.id) == 5); // the two that say they are nothing but a Ping
+    REQUIRE(here.kernel.taken_in().size() == 1);
+    const std::vector<std::string>& refused = here.kernel.taken_in()[0].refused;
+    REQUIRE(refused.size() == 4);
+    for (const std::string& each : refused) {
+        CHECK(each == "Ping v1: no notice this Loom knows");
+    }
+}
+
+TEST_CASE("an envelope whose payload does not pass the adopter's gate is refused alone") {
+    OtherImage image;
+    Other other(image);
+    other.loads_at_three();
+    for (const auto& [payload, why] :
+         {std::pair{std::string("no value"), "no such shape here"},
+          std::pair{serialize(Value(SchemaBuilder("Ping", 1).build())), "Ping v1: "},
+          std::pair{serialize(Value(SchemaBuilder("Unheard", 1).build())), "Unheard v1: "}}) {
+        CAPTURE(why);
+        Here to(false);
+        Forged door(other.releases(to.kernel.offer_adoption().text(), /*copy=*/true));
+        door.waiting = [&](const std::string&) { return waiting_pings({0}, payload); };
+        const LoadResult lr = to.kernel.adopt(&door.door);
+        REQUIRE_MESSAGE(lr.ok, lr.error);
+        REQUIRE(to.kernel.taken_in().size() == 1);
+        REQUIRE(to.kernel.taken_in()[0].refused.size() == 1);
+        CHECK(has(to.kernel.taken_in()[0].refused[0], why));
+        to.bus.drain_until_idle();
+        CHECK(count_of(to.bus, lr.id) == 3);
+    }
 }
 
 } // TEST_SUITE

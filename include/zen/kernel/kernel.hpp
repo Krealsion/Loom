@@ -28,6 +28,7 @@ class LoadedLibrary; // one open dynamic library, closed when the last holder le
 namespace detail {
 struct Crossing;        // a release's half of the door to another copy of Loom
 struct HandOverRelease; // what such a release says (src/kernel/crossing.hpp)
+struct HandOverBox;     // and what a boxed weave holds beside its memory
 } // namespace detail
 
 /// Thrown host-side when a library hands back bytes that fail the gate, or a thunk reports an
@@ -73,6 +74,12 @@ struct KernelLifetimeCounts {
 };
 
 KernelLifetimeCounts kernel_lifetime_counts() noexcept;
+
+/// Let go of what this copy of Loom keeps for the next WebAssembly module: the ones compiled last
+/// and their runtime, which the next open makes again. For a host about to close an image with a
+/// Loom of its own in it. False when an open module or a boxed weave needs them, and they stay. A
+/// build without the backend keeps nothing, and answers true.
+bool let_go_of_modules();
 
 struct LoadResult {
     bool ok = false;
@@ -377,8 +384,8 @@ public:
     /// Kernel's own; no Kernel of this copy of Loom made it; it is not open there (a guessed
     /// number, withdrawn, or spent); or something is already released to it. An offer of another
     /// copy of Loom's cannot be asked from here whether it is open: the release to it is made,
-    /// once from this copy, and its adoption refuses what is not. A boxed weave is not moved to
-    /// another copy, since its box is this one's; it is copied.
+    /// once from this copy, and its adoption refuses what is not. A boxed weave goes there as what
+    /// its box holds, into a box of the adopter's.
     bool release(const std::string& name, const AdoptionOffer& offer, Released* out,
                  std::string* why);
 
@@ -617,14 +624,21 @@ private:
                           const std::vector<std::string>& roles);
     LoadResult adopt_copy(Kernel& giver, const std::string& name,
                           const std::vector<std::string>& roles);
-    /// Mount here the instance another Kernel runs, its image opened by this Kernel, `running` the
-    /// table that Kernel runs it by. The instance stays its giver's until `settle`; an error says
-    /// what refused it, with nothing left behind here. `made` reads the value it was made with
-    /// once the image is open; null when there is none to read.
+    /// What another Kernel runs: a library's instance and the table it is run by, or, for a box of
+    /// another copy of Loom, what the box holds.
+    struct Running {
+        const ZenWeaveAbi* abi = nullptr;
+        void* instance = nullptr;
+        const detail::HandOverBox* box = nullptr;
+        std::string* memory = nullptr;
+    };
+    /// Mount here what another Kernel runs, its image opened by this Kernel. A library's instance
+    /// stays its giver's until `settle`; an error says what refused it, with nothing left behind
+    /// here. `made` reads the value it was made with once the image is open.
     using ReadMaking = std::function<bool(const LoadedLibrary&, const ZenWeaveAbi*,
                                           std::optional<loom::Value>&, std::string&)>;
     LoadResult mount_running(const std::string& name, const std::vector<std::string>& roles,
-                             const std::string& path, const ZenWeaveAbi& running, void* instance,
+                             const std::string& path, const Running& running,
                              const ReadMaking& made, HostAdapter*& mounted);
     /// The instance is this Kernel's from here: its giver let it go.
     void settle(const std::string& name, loom::WeaveId id, HostAdapter& mounted);

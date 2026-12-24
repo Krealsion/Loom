@@ -22,7 +22,12 @@ public:
 
     explicit MadeProbe(const MadeSetup& setup) : setup_(setup) {}
 
-    void on(const MadeAsk&, Mail& mail) {
+    void on([[maybe_unused]] const MadeAsk& ask, Mail& mail) {
+#if defined(__wasm__)
+        if (ask.n == kMadeTrap) {
+            __builtin_trap();
+        }
+#endif
         ++state_.asks;
         (void)mail.reply(MadeTold{setup_.place, setup_.limit, state_.asks});
     }

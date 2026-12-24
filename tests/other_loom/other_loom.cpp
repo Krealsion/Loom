@@ -64,6 +64,13 @@ struct OtherLoom {
                 return AdmissionVerdict::refuse("the other host admits nothing");
             };
         }
+        if (speaks == 3) {
+            return [](const AdmissionRequest& asked) {
+                return asked.stage == AdmissionStage::Speak
+                           ? AdmissionVerdict::refuse("the other host lets it say nothing it says")
+                           : AdmissionVerdict::admit(Grant{}, "the other host opens it");
+            };
+        }
         if (speaks == 0) {
             return [](const AdmissionRequest&) {
                 return AdmissionVerdict::admit(Grant{}, "the other host lets it say nothing");
@@ -201,6 +208,7 @@ const OtherLoomApi api = {
     },
     []() { return static_cast<std::int64_t>(kernel_lifetime_counts().instances_created); },
     []() { return static_cast<std::int64_t>(kernel_lifetime_counts().instances_destroyed); },
+    []() { return let_go_of_modules() ? 1 : 0; },
 };
 
 } // namespace

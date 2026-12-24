@@ -27,7 +27,7 @@ typedef struct OtherLoom OtherLoom; // a Switchboard and a Kernel of the other c
 typedef struct OtherLoomApi {
     void (*mark)(OtherWords* out);
     // `speaks` 0: the policy admits an artifact and grants it no speech; 1: it grants all;
-    // 2: it admits none.
+    // 2: it admits none; 3: it admits an image and refuses what it may say.
     OtherLoom* (*make)(int speaks);
     void (*drop)(OtherLoom*);
 
@@ -68,6 +68,7 @@ typedef struct OtherLoomApi {
     // The other copy's own count of the instances it made, and of those it destroyed.
     int64_t (*made)(void);
     int64_t (*destroyed)(void);
+    int (*let_go_of_modules)(void); // loom::let_go_of_modules, of that copy
 } OtherLoomApi;
 
 typedef const OtherLoomApi* (*OtherLoomFn)(void);

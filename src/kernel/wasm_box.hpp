@@ -53,6 +53,37 @@ inline constexpr std::size_t kBoxMaxModuleBytes = std::size_t{64} << 20;
 /// The imports a refusal names; a module importing more that a box never grants is told how many.
 inline constexpr std::size_t kBoxImportsNamed = 8;
 
+/// What a boxed weave is between two entries, for a box of the same module that another copy of
+/// Loom opens (`box_carry`, `box_settle`): its memory, byte for byte, and what the host keeps
+/// beside it. A module that keeps more than that from one entry to the next is refused by
+/// `box_carry`: a global its code changes beside the stack pointer (its memory is the one a store
+/// has). A table's entries are not looked at: a module that changes its own, as no C or C++ of a
+/// weave does, is given its file's.
+struct BoxCarried {
+    std::string digest;     ///< the SHA-256 of the module's bytes
+    std::string memory;
+    std::int32_t weave = 0; ///< the weave's address in it
+    std::int64_t reloads = 0;
+    std::string last_good; ///< its last held state, for a revival after a trap
+    bool have_good = false;
+    std::string made_with;
+    bool made = false;
+};
+
+/// Read `instance` out, which goes on as it was. False with `why` for one that is quarantined, or
+/// whose module keeps more than its memory from one entry to the next.
+bool box_carry(const void* instance, BoxCarried& out, std::string& why);
+
+/// A box of `module` whose weave is the one carried: none is made, and what the module's static
+/// initialisation wrote is written over. Null with `why` when the module is another, or the
+/// memory none of its. Whether the memory is more than its grant here gives is `box_mount`'s.
+void* box_settle(const std::shared_ptr<BoxModule>& module, const BoxCarried& from,
+                 std::string& why);
+
+/// Let go of the modules kept and of the runtime, which the next open makes again. False when an
+/// image or a weave still holds a module: then the runtime stays.
+bool box_rest();
+
 /// Open the module at `path`: refuse a file past `kBoxMaxModuleBytes` and every import outside
 /// the box's set, by name, before anything is compiled; compile it (or find it compiled); then
 /// make one throwaway instance to read the ABI version it was built against. Null with `error`

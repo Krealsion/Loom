@@ -31,9 +31,10 @@ extern "C" {
  * own before it calls into it, naming both. */
 #define ZEN_HAND_OVER_VERSION 1u
 
-/* The weave as its giver runs it, for a move: the table of the image it runs and the instance.
- * The adopter says the size it reads; the giver fills what that size reaches. Valid while the
- * weave is the giver's, and the instance after `take` answered ZEN_OK. */
+/* The weave as its giver runs it, for a move: the table of the image it runs and the instance, or
+ * both NULL for a boxed weave, which goes by `box`. The adopter says the size it reads; the giver
+ * fills what that size reaches. Valid while the weave is the giver's, and the instance after
+ * `take` answered ZEN_OK. */
 typedef struct ZenRunningWeave {
     uint32_t size; /* sizeof(ZenRunningWeave) as the adopter built it */
     const ZenWeaveAbi* abi;
@@ -63,6 +64,14 @@ typedef struct ZenHandOver {
      * then the weave is the giver's as it was. It answers ZEN_OK once. */
     ZenStatus (*take)(void* ctx, const char* number, uint64_t adopter, const char* adopter_loom,
                       const char* where, ZenByteSink waiting, ZenByteSink why);
+
+    /* A boxed weave that moves (`HandOverRelease.boxed`): its box is a store of the giver's copy of
+     * Loom and stays, and what it holds goes: its memory, byte for byte, to `memory`, and what the
+     * giver keeps beside it to `beside` as `loom.kernel.HandOverBox`. Changes nothing; asked after
+     * `open` and before `take`, with nothing run between them. Refused as `open` is, for a weave
+     * that is not boxed, and for a box that is quarantined or keeps more than its memory. */
+    ZenStatus (*box)(void* ctx, const char* number, ZenByteSink beside, ZenByteSink memory,
+                     ZenByteSink why);
 } ZenHandOver;
 
 #ifdef __cplusplus
