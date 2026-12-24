@@ -139,6 +139,12 @@ loom::TypeRef type_from(const LoomTypeToken* tokens, std::size_t count, std::siz
     if (at >= count) {
         throw std::invalid_argument("a type's tokens end before the type does");
     }
+    if (tokens == nullptr) {
+        // A field that says it carries `count` tokens but gives a null pointer for them: the
+        // door's own misuse, refused as a shape that cannot be made (DOOR-02), never read
+        // through the null pointer.
+        throw std::invalid_argument("a field's type names tokens but its pointer is null");
+    }
     const LoomTypeToken t = tokens[at++];
     switch (t.kind) {
     case LOOM_INT:
@@ -648,6 +654,13 @@ LOOM_C_API LoomStatus loom_value_set_value(LoomValue* value, std::size_t index,
     if (taken == nullptr) {
         return LOOM_ERR_ARGUMENT;
     }
+    if (nested == value) {
+        // A value handed as its own field would be moved into itself and then freed under the
+        // caller, who still holds it. Refused, and NOT taken, so the one handle stays the
+        // caller's: the door's own misuse is a status, never a use after free (DOOR-02).
+        (void)taken.release();
+        return LOOM_ERR_ARGUMENT;
+    }
     return guarded([&] { return set_cell(value, index, loom::Cell::message(std::move(*taken))); });
 }
 LOOM_C_API LoomStatus loom_value_set_list(LoomValue* value, std::size_t index, LoomList* list) {
@@ -805,6 +818,12 @@ LOOM_C_API LoomStatus loom_list_add_value(LoomList* list, LoomValue* nested) {
 LOOM_C_API LoomStatus loom_list_add_list(LoomList* list, LoomList* inner) {
     std::unique_ptr<loom::Cell::Array> taken(list_of(inner));
     if (taken == nullptr) {
+        return LOOM_ERR_ARGUMENT;
+    }
+    if (inner == list) {
+        // A list appended to itself: the same misuse as a value set as its own field, refused
+        // and not taken, so the caller keeps its one handle (DOOR-02).
+        (void)taken.release();
         return LOOM_ERR_ARGUMENT;
     }
     return guarded([&] { return add_cell(list, loom::Cell::list(std::move(*taken))); });
