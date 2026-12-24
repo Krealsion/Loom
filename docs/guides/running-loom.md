@@ -883,6 +883,7 @@ what debugging this is:
 | `open failed: '…' needs mine-support.dll, which is not beside the weave, …` (Windows) | **the loader.** The weave needs a library that is in none of the places Windows looks | that library beside the weave |
 | `open failed: '…' is not a Windows library` (Windows) | **the file.** Nothing loadable is at that path | the path |
 | `open failed: … is still loaded as it was first opened, … that copy could not be made (…)` | **the folder.** A rebuild at a path the host still holds is opened from a private copy beside it, and the host could not write one there | the folder's permissions, or a copy of the rebuild in a folder the host can write |
+| `open failed: … the file ends after … of the … bytes its headers name; …` (Linux) | **the file.** A build or a copy is still writing it, or was stopped | `reload` once it is whole |
 | `open failed: '…' is still loaded as the file first opened there, …` (Windows) | **the path.** Windows would hand back the old build for it | `reload` from a copy of the rebuild under another name |
 | `refused: input line N is longer than 4000 bytes` | **the line's length.** None of it ran | say it again shorter, or split it into several commands <!-- value kMaxCommandBytes in "longer than {} bytes" --> |
 | `admission refused at open: …` | **your own policy.** Nothing about the artifact is wrong | `authority trust <name>` at the console |

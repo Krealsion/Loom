@@ -26,6 +26,9 @@ namespace loom::detail {
 /// in turn. Where the platform cannot say which of the two the host holds, the file at the path
 /// is opened from a private copy if it has changed. A path with no folder in it names no file:
 /// the loader searches for it, and is asked as it is.
+///
+/// On Linux a library that ends before its own headers say it does, as one still being written
+/// does, is refused in words: the loader would read past its end, which ends the process.
 void* posix_open_library(const std::string& path, std::string& error);
 
 /// Closes an image `posix_open_library` returned, once for each time it returned it.

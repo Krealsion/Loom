@@ -206,7 +206,7 @@ MountPlan build_view_plan(loom::FsAccess level, const std::string& scoped_path,
         p.push_back({MountOp::Kind::Mkdir, root + "/scratch", "", "", 0});
         p.push_back({MountOp::Kind::Mount, scoped_path, root + "/scratch", "", MS_BIND});
     } else if (level == loom::FsAccess::WriteScoped || level == loom::FsAccess::WriteNoExec) {
-        const unsigned long f = (level == loom::FsAccess::WriteNoExec) ? MS_NOEXEC : 0;
+        const unsigned long f = (level == loom::FsAccess::WriteNoExec) ? static_cast<unsigned long>(MS_NOEXEC) : 0UL;
         p.push_back({MountOp::Kind::Mkdir, root + "/scratch", "", "", 0});
         p.push_back({MountOp::Kind::Mount, "tmpfs", root + "/scratch", "tmpfs", f});
     }
