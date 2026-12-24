@@ -73,6 +73,8 @@ set(ZEN_TEST_SOURCES_KERNEL
     test_call_loaded.cpp
     # One weave handed from one Kernel to another, moved or copied, to one offer, once.
     test_adoption.cpp
+    # The same between two copies of Loom in the process, the second in a library of its own.
+    test_between_looms.cpp
     test_handoff.cpp
     test_manager.cpp
     # What a host's weave asks of others by message: a role's holder, a participant, an actor's
@@ -210,8 +212,10 @@ if(LOOM_ENABLE_WASM AND TARGET zen-kernel)
     else()
         add_dependencies(zen-tests loom-wasm-modules)
     endif()
-    target_sources(zen-tests PRIVATE test_box.cpp test_box_bounds.cpp test_box_hostile.cpp)
-    list(APPEND ZEN_TEST_SOURCES_DIRECT test_box.cpp test_box_bounds.cpp test_box_hostile.cpp)
+    set(ZEN_TEST_SOURCES_BOX test_box.cpp test_box_bounds.cpp test_box_hostile.cpp
+                             test_box_moves.cpp)
+    target_sources(zen-tests PRIVATE ${ZEN_TEST_SOURCES_BOX})
+    list(APPEND ZEN_TEST_SOURCES_DIRECT ${ZEN_TEST_SOURCES_BOX})
     # The bounds cases read each bound from its owner, the backend's own header.
     target_include_directories(zen-tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
     list(APPEND ZEN_POPULATION_GATES box)
@@ -726,6 +730,35 @@ set(ZEN_KERNEL_WEAVE_LIBS zen_test_weave zen_test_weave_b zen_test_weave_pong_of
     zen_test_ask_probe zen_test_ask_probe_deaf zen_test_turn_probe
     zen_test_call_probe zen_test_call_probe_v2 zen_test_call_caller zen_test_call_forge)
 add_dependencies(zen-tests ${ZEN_KERNEL_WEAVE_LIBS})
+
+# A second copy of Loom, in a library that links one for itself: the kernel's sources are compiled
+# into it, under the weave contract like the rest of the image, so that none of its objects is one
+# with this program's and it closes when it is let go.
+add_library(zen_test_other_loom SHARED other_loom/other_loom.cpp
+    ${PROJECT_SOURCE_DIR}/src/kernel/kernel.cpp
+    ${PROJECT_SOURCE_DIR}/src/kernel/admission.cpp
+    $<IF:$<BOOL:${WIN32}>,${PROJECT_SOURCE_DIR}/src/kernel/windows_loader.cpp,${PROJECT_SOURCE_DIR}/src/kernel/posix_loader.cpp>)
+target_link_libraries(zen_test_other_loom
+    PRIVATE loom zen-switchboard zen-warnings zen-sanitize ${CMAKE_DL_LIBS})
+loom_weave_build_contract(zen_test_other_loom)
+if(LOOM_ENABLE_WASM)
+    # Its own box as well, on what zen-kernel's is built with.
+    target_sources(zen_test_other_loom PRIVATE ${PROJECT_SOURCE_DIR}/src/kernel/wasm_box.cpp)
+    target_compile_definitions(zen_test_other_loom PRIVATE LOOM_ENABLE_WASM=1)
+    target_include_directories(zen_test_other_loom PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_include_directories(zen_test_other_loom SYSTEM PRIVATE "${LOOM_WASMTIME_DIR}/include")
+    target_link_libraries(zen_test_other_loom PRIVATE ${LOOM_WASMTIME_LIBRARIES})
+    if(MSVC)
+        target_link_options(zen_test_other_loom PRIVATE /DELAYLOAD:wasmtime.dll)
+    elseif(NOT WIN32)
+        # Wasmtime is inside this image, and the threads it compiles on never end: the image's code
+        # stays mapped under them when the test closes it.
+        target_link_options(zen_test_other_loom PRIVATE -Wl,-z,nodelete)
+    endif()
+endif()
+add_dependencies(zen-tests zen_test_other_loom)
+target_compile_definitions(zen-tests PRIVATE
+    "ZEN_TEST_OTHER_LOOM=\"$<TARGET_FILE:zen_test_other_loom>\"")
 
 # Hand the portable fixtures' paths to the tests as string macros.
 target_compile_definitions(zen-tests PRIVATE

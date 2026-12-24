@@ -16,6 +16,7 @@
 #include <zen/switchboard/message.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -61,6 +62,9 @@ struct WeaveTransfer {
     /// callback (LIFE-06).
     static bool dispatching(const Switchboard& bus) noexcept;
 
+    /// Whether an envelope of this shape can be read where the weave goes; empty: every one can.
+    using Readable = std::function<bool(const Schema&)>;
+
     /// Take off `from` every envelope waiting for `id`, which leaves it next: each addressed to
     /// it or to a role it holds, its copy of each publication, and Loom's notices to it. Each one
     /// is decided on `from` as refused `NoSuchTarget`, in the words "moved to `where`", in the
@@ -72,12 +76,17 @@ struct WeaveTransfer {
     /// its asker on `from`, `RespondentRemoved`. An answer for `id` goes no further, and the ask
     /// it answers is among `ended`; so is each ask of `id`'s still queued on `from`, and each one
     /// a respondent on `from` keeps an answer for, whose spend is then refused in the same words.
-    static WaitingEnvelopes take_waiting(Switchboard& from, WeaveId id, const std::string& where);
+    ///
+    /// With `readable`, an ordinary one whose shape it answers false for stays too, as one that
+    /// could not be read where the weave goes; its turn here then finds the weave gone.
+    static WaitingEnvelopes take_waiting(Switchboard& from, WeaveId id, const std::string& where,
+                                         const Readable& readable = {});
 
     /// The ordinary envelopes `take_waiting` would take, each left where it is, for a copy of
     /// `id`: no notice and no answer, which are about `id`'s own conversations. An ask among them
     /// reaches the copy as a plain send, so only the weave it was sent to can answer it.
-    static WaitingEnvelopes copy_waiting(const Switchboard& from, WeaveId id);
+    static WaitingEnvelopes copy_waiting(const Switchboard& from, WeaveId id,
+                                         const Readable& readable = {});
 
     /// Queue on `to`, for `id`, the envelopes in `waiting`, behind whatever `to` already holds
     /// and in their order: each as the host's send to `id` or to its role, gated there at its

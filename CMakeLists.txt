@@ -225,17 +225,20 @@ if(LOOM_ENABLE_WASM)
         # build carries the static one (cmake/loom-weave.cmake). It is loaded when a program
         # first opens a module, so a program that never does needs no wasmtime.dll; one that does
         # finds it beside itself (loom_wasm_runtime_beside).
+        set(LOOM_WASMTIME_LIBRARIES "${LOOM_WASMTIME_DIR}/lib/wasmtime.dll.lib" delayimp)
         target_link_libraries(zen-kernel PRIVATE "${LOOM_WASMTIME_DIR}/lib/wasmtime.dll.lib")
         target_link_libraries(zen-kernel INTERFACE delayimp)
         target_link_options(zen-kernel INTERFACE /DELAYLOAD:wasmtime.dll)
         set(LOOM_WASMTIME_RUNTIME "${LOOM_WASMTIME_DIR}/lib/wasmtime.dll")
     elseif(WIN32)
-        target_link_libraries(zen-kernel PRIVATE "${LOOM_WASMTIME_DIR}/lib/libwasmtime.a"
-                              ws2_32 advapi32 userenv ntdll shell32 ole32 bcrypt)
+        set(LOOM_WASMTIME_LIBRARIES "${LOOM_WASMTIME_DIR}/lib/libwasmtime.a"
+            ws2_32 advapi32 userenv ntdll shell32 ole32 bcrypt)
+        target_link_libraries(zen-kernel PRIVATE ${LOOM_WASMTIME_LIBRARIES})
     else()
         find_package(Threads REQUIRED)
-        target_link_libraries(zen-kernel PRIVATE "${LOOM_WASMTIME_DIR}/lib/libwasmtime.a"
-                              Threads::Threads ${CMAKE_DL_LIBS} m)
+        set(LOOM_WASMTIME_LIBRARIES "${LOOM_WASMTIME_DIR}/lib/libwasmtime.a"
+            Threads::Threads ${CMAKE_DL_LIBS} m)
+        target_link_libraries(zen-kernel PRIVATE ${LOOM_WASMTIME_LIBRARIES})
     endif()
     message(STATUS "loom: the kernel's WebAssembly backend is built (${LOOM_WASMTIME_DIR})")
 endif()

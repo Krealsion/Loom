@@ -48,6 +48,10 @@ constexpr std::int64_t kName = -7;  ///< names a role `size` bytes long to the r
 constexpr std::int64_t kExit = -8;  ///< ends itself: exit(kExitStatus), WASI's proc_exit
 constexpr std::int64_t kClock = -9; ///< asks the clock, and answers whether it was refused
 
+/// Holds `size` bytes more, on its heap and in no state it says, and answers as its `count` how
+/// many it holds, or -1 when one of them is not as it was written.
+constexpr std::int64_t kHold = -10;
+
 constexpr int kExitStatus = 3;
 
 constexpr std::uint64_t kGrowBytes = std::uint64_t{512} << 20;

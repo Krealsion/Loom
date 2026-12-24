@@ -7,21 +7,29 @@
 #include <zen/kernel/abi.h>
 #include <zen/kernel/admission.hpp>
 #include <zen/kernel/creation.hpp>
+#include <zen/kernel/hand_over.h>
 #include <zen/registry.hpp>
 #include <zen/switchboard/switchboard.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace loom {
 
 class HostAdapter;   // host-side Weave wrapping a loaded library instance
 class LoadedLibrary; // one open dynamic library, closed when the last holder lets go
+namespace detail {
+struct Crossing;        // a release's half of the door to another copy of Loom
+struct HandOverRelease; // what such a release says (src/kernel/crossing.hpp)
+struct HandOverBox;     // and what a boxed weave holds beside its memory
+} // namespace detail
 
 /// Thrown host-side when a library hands back bytes that fail the gate, or a thunk reports an
 /// error; the Kernel turns it into a clean result.
@@ -67,6 +75,12 @@ struct KernelLifetimeCounts {
 
 KernelLifetimeCounts kernel_lifetime_counts() noexcept;
 
+/// Let go of what this copy of Loom keeps for the next WebAssembly module: the ones compiled last
+/// and their runtime, which the next open makes again. For a host about to close an image with a
+/// Loom of its own in it. False when an open module or a boxed weave needs them, and they stay. A
+/// build without the backend keeps nothing, and answers true.
+bool let_go_of_modules();
+
 struct LoadResult {
     bool ok = false;
     loom::WeaveId id{};
@@ -80,9 +94,17 @@ struct LoadResult {
 /// giver release a weave to it, and only its maker can adopt what is released to it. Empty
 /// (`valid()` false) when no offer could be made.
 struct AdoptionOffer {
-    std::uint64_t kernel = 0; ///< the offering Kernel's identity
+    std::uint64_t kernel = 0; ///< the offering Kernel's identity, in its copy of Loom
     std::string number;       ///< 32 hexadecimal digits, or empty
+    /// The mark of the copy of Loom the offering Kernel is in (`Kernel::loom_mark`); empty means
+    /// the giver's own.
+    std::string loom{};
     bool valid() const noexcept { return kernel != 0 && !number.empty(); }
+
+    /// The offer as one line of text, for a host to carry to another copy of Loom, and read back;
+    /// an empty offer for text that is none.
+    std::string text() const;
+    static AdoptionOffer from_text(std::string_view text);
 };
 
 /// What a release hands to its offer: the weave itself, which leaves the giver (`Move`), or a
@@ -97,6 +119,10 @@ const char* name_of(ReleaseKind kind) noexcept;
 /// Move-only, so there is one of it; a moved-from one, or a default one, holds nothing and is
 /// refused by every Kernel. Releasing changes nothing on the giver's bus: the weave goes on
 /// serving there until it is adopted, and a release dropped unadopted frees its offer.
+///
+/// One made to an offer of another copy of Loom in the process is taken by that copy's Kernel
+/// through the door `between_looms()` hands out, which this object keeps: it outlives the
+/// adoption, and is empty after one.
 class Released {
 public:
     Released() = default;
@@ -106,11 +132,16 @@ public:
     Released& operator=(const Released&) = delete;
     ~Released();
 
-    bool valid() const noexcept { return reservation_ != 0; }
+    bool valid() const noexcept;
     const std::string& name() const noexcept { return name_; }   ///< its name on the giver
     std::uint64_t giver() const noexcept { return giver_; }      ///< the giver's identity
     const AdoptionOffer& offer() const noexcept { return offer_; }
     ReleaseKind kind() const noexcept { return kind_; }
+
+    /// The door by which a Kernel of another copy of Loom adopts it (`Kernel::adopt(const
+    /// ZenHandOver*)`), good while this object is; null for a release to an offer made in this
+    /// copy, and for an empty one.
+    const ZenHandOver* between_looms() const noexcept;
 
 private:
     friend class Kernel;
@@ -125,6 +156,8 @@ private:
     loom::ParticipantRef weave_{};
     /// Which release holds the offer; 0 for none.
     std::uint64_t reservation_ = 0;
+    /// The door and what it answers from, for an offer of another copy's; else null.
+    std::shared_ptr<detail::Crossing> crossing_;
 };
 
 /// What a Kernel did with the envelopes that were waiting for a weave it gave to another, kept
@@ -135,6 +168,18 @@ struct GivenAway {
     ReleaseKind kind = ReleaseKind::Move;
     std::uint64_t to = 0;           ///< the adopter's identity
     std::vector<std::uint64_t> seqs; ///< moved, or duplicated, in their order
+    std::string loom{};             ///< the mark of the adopter's copy of Loom; empty for this one
+};
+
+/// What a Kernel took from a Kernel of another copy of Loom, kept on the adopter
+/// (`Kernel::taken_in`): which weave, from whom, and each envelope that waited for it and could
+/// not be delivered here, in the gate's words, since on the giver it is decided as moved.
+struct TakenIn {
+    std::string name;
+    ReleaseKind kind = ReleaseKind::Move;
+    std::uint64_t from = 0; ///< the giver's identity in its copy of Loom
+    std::string loom;       ///< that copy's mark
+    std::vector<std::string> refused;
 };
 
 struct ReloadResult {
@@ -307,12 +352,18 @@ public:
     // either Kernel's bus is dispatching, from the one thread that drives both. Within one process
     // native code shares one address space: this keeps a Kernel that uses these calls from taking
     // a weave meant for another, and does not stop code that reads memory, as a grant bounds
-    // speech only.
+    // speech only. The two Kernels may be of two copies of Loom, built apart: then the offer goes
+    // as text and the release through a C door, and all of the above holds.
     // KERN-06; docs/reference/kernel.md#handing-a-weave-to-another-kernel
 
-    /// This Kernel's identity in this process: never 0, and never another Kernel's, before or
-    /// after.
+    /// This Kernel's identity in this copy of Loom: never 0, and never another Kernel's of this
+    /// copy, before or after.
     std::uint64_t identity() const noexcept { return identity_; }
+
+    /// The mark of this copy of Loom: 16 hexadecimal digits from the operating system's random
+    /// source, the same for every Kernel of the copy and another in every other copy. A program
+    /// and a library that each link Loom hold two copies.
+    static std::string_view loom_mark() noexcept;
 
     /// The most offers a Kernel holds open at once. Past it `offer_adoption` makes none.
     static constexpr std::size_t kMaxOpenOffers = 16;
@@ -330,8 +381,11 @@ public:
     /// Release the weave loaded as `name` to `offer` as a move: `*out` holds the release, for the
     /// offer's maker to adopt. False, changing nothing, with `*why` saying which: this Kernel's
     /// bus is dispatching; no live, unsealed weave is loaded as `name`; the offer is this
-    /// Kernel's own; no Kernel in this process made it; it is not open there (a guessed number,
-    /// withdrawn, or spent); or something is already released to it.
+    /// Kernel's own; no Kernel of this copy of Loom made it; it is not open there (a guessed
+    /// number, withdrawn, or spent); or something is already released to it. An offer of another
+    /// copy of Loom's cannot be asked from here whether it is open: the release to it is made,
+    /// once from this copy, and its adoption refuses what is not. A boxed weave goes there as what
+    /// its box holds, into a box of the adopter's.
     bool release(const std::string& name, const AdoptionOffer& offer, Released* out,
                  std::string* why);
 
@@ -358,11 +412,23 @@ public:
     /// one `loom::Adopted` from the host. On success `released` is left empty.
     LoadResult adopt(Released&& released);
 
+    /// As above, what a Kernel of another copy of Loom released to an offer of this Kernel's, by
+    /// the door its `Released` hands out (`Released::between_looms`). What it says crosses as
+    /// bytes this Kernel's gate admits, and it is refused in the same cases, and when the door is
+    /// of another version. The giver is asked again as it lets go, and one that refuses then keeps
+    /// the weave as it was. An envelope that waited for the weave and does not pass this bus's gate
+    /// is in `taken_in()`. `loom.kernel.Adopted` names the giver by its copy's mark, a slash and
+    /// its identity.
+    LoadResult adopt(const ZenHandOver* release);
+
     /// The most records `given_away` keeps; the oldest goes first.
     static constexpr std::size_t kMaxGivenAwayKept = 16;
 
     /// What this Kernel did with the envelopes waiting for each weave it gave away, oldest first.
     const std::vector<GivenAway>& given_away() const noexcept { return given_; }
+
+    /// What this Kernel took from another copy of Loom, oldest first; as many as `given_away`.
+    const std::vector<TakenIn>& taken_in() const noexcept { return taken_; }
 
     /// Unload whichever loaded library holds `role` now; false if none, or if the holder is a
     /// native weave. Resolved from the Switchboard's role table, so a role moved by admission
@@ -451,6 +517,7 @@ public:
 private:
     friend class HostAdapter;
     friend class Released; // frees the offer it holds when it goes unadopted
+    friend struct detail::Crossing; // answers another copy of Loom for a release
 
     struct Loaded {
         std::string name;
@@ -557,6 +624,32 @@ private:
                           const std::vector<std::string>& roles);
     LoadResult adopt_copy(Kernel& giver, const std::string& name,
                           const std::vector<std::string>& roles);
+    /// What another Kernel runs: a library's instance and the table it is run by, or, for a box of
+    /// another copy of Loom, what the box holds.
+    struct Running {
+        const ZenWeaveAbi* abi = nullptr;
+        void* instance = nullptr;
+        const detail::HandOverBox* box = nullptr;
+        std::string* memory = nullptr;
+    };
+    /// Mount here what another Kernel runs, its image opened by this Kernel. A library's instance
+    /// stays its giver's until `settle`; an error says what refused it, with nothing left behind
+    /// here. `made` reads the value it was made with once the image is open.
+    using ReadMaking = std::function<bool(const LoadedLibrary&, const ZenWeaveAbi*,
+                                          std::optional<loom::Value>&, std::string&)>;
+    LoadResult mount_running(const std::string& name, const std::vector<std::string>& roles,
+                             const std::string& path, const Running& running,
+                             const ReadMaking& made, HostAdapter*& mounted);
+    /// The instance is this Kernel's from here: its giver let it go.
+    void settle(const std::string& name, loom::WeaveId id, HostAdapter& mounted);
+    /// What each kind of an adoption from another copy does, once the door is open.
+    LoadResult move_between(const ZenHandOver& door, const std::string& number,
+                            const detail::HandOverRelease& said, const ZenRunningWeave& running,
+                            std::string& waiting);
+    LoadResult copy_between(const ZenHandOver& door, const std::string& number,
+                            const detail::HandOverRelease& said, std::string& waiting);
+    /// Deliver to `id` what the giver's copy wrote; what the gate refuses is returned in words.
+    std::vector<std::string> deliver_from_bytes(loom::WeaveId id, const std::string& waiting);
     /// Keep one record of what a hand-over did with the giver's envelopes.
     void note_given(GivenAway given);
 
@@ -565,6 +658,7 @@ private:
     /// Kernel reserves one (kernel.cpp).
     std::vector<OpenOffer> offers_;
     std::vector<GivenAway> given_;
+    std::vector<TakenIn> taken_;
 };
 
 } // namespace loom

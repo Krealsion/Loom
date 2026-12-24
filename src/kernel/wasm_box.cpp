@@ -27,7 +27,9 @@
 #include <fstream>
 #include <limits>
 #include <mutex>
+#include <new>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace loom::detail {
@@ -136,56 +138,9 @@ void count(std::uint64_t BoxCounts::*field) {
     ++(counts().*field);
 }
 
-// ---- the engine and the linker, once per process ------------------------------------------------
+// ---- the engine and the linker, one of each -----------------------------------------------------
 
 void define_imports(wasmtime_linker_t* linker, std::string& error);
-
-struct Engine {
-    wasm_engine_t* engine = nullptr;
-    wasmtime_linker_t* linker = nullptr;
-    std::string error;
-};
-
-/// Made the first time a module is opened, and never torn down: a store or module still held when
-/// the process ends would otherwise outlive the engine that made it.
-Engine& engine() {
-    static Engine* e = [] {
-        auto* made = new Engine;
-        wasm_config_t* cfg = wasm_config_new();
-        wasmtime_config_consume_fuel_set(cfg, true);
-        wasmtime_config_wasm_exceptions_set(cfg, true);
-        wasmtime_config_max_wasm_stack_set(cfg, std::size_t{512} * 1024);
-        // Explicit checks rather than signal handlers: the host's process keeps its own handlers
-        // (a crash reporter, a test runner, a sanitizer), and nothing here installs one.
-        wasmtime_config_signals_based_traps_set(cfg, false);
-        made->engine = wasm_engine_new_with_config(cfg);
-        made->linker = wasmtime_linker_new(made->engine);
-        define_imports(made->linker, made->error);
-        return made;
-    }();
-    return *e;
-}
-
-} // namespace
-
-// ---- a compiled module --------------------------------------------------------------------------
-
-class BoxModule {
-public:
-    explicit BoxModule(wasmtime_module_t* module) noexcept : module_(module) {}
-    /// The ABI version the module's weave was built against, read when it was opened.
-    std::uint32_t version = 0;
-    ~BoxModule() { wasmtime_module_delete(module_); }
-    BoxModule(const BoxModule&) = delete;
-    BoxModule& operator=(const BoxModule&) = delete;
-
-    wasmtime_module_t* get() const noexcept { return module_; }
-
-private:
-    wasmtime_module_t* module_;
-};
-
-namespace {
 
 /// The modules compiled most recently, by the SHA-256 of their bytes. An image holds its module
 /// for as long as it is open; this list holds the last `kBoxModulesKept` beyond that.
@@ -194,19 +149,99 @@ struct Kept {
     std::shared_ptr<BoxModule> module;
 };
 
-std::mutex& kept_lock() {
-    static std::mutex m;
-    return m;
+struct Engine {
+    wasm_engine_t* engine = nullptr;
+    wasmtime_linker_t* linker = nullptr;
+    std::string error;
+    std::deque<Kept> kept;
+};
+
+/// The engine of this copy of Loom, and how many hold it (`EngineHeld`). Made when a module is
+/// opened and there is none, and torn down by `box_rest` alone: a store or module still held when
+/// the process ends would otherwise outlive the engine that made it.
+struct TheEngine {
+    std::mutex lock;
+    Engine* made = nullptr;
+    int held = 0;
+};
+
+/// Never destroyed, and holding no memory of its own once the engine is gone.
+TheEngine& the_engine() {
+    alignas(TheEngine) static unsigned char room[sizeof(TheEngine)];
+    static TheEngine* const the = new (room) TheEngine;
+    return *the;
 }
 
-std::deque<Kept>& kept() {
-    static auto* k = new std::deque<Kept>;
-    return *k;
+Engine* make_engine() {
+    auto* made = new Engine;
+    wasm_config_t* cfg = wasm_config_new();
+    wasmtime_config_consume_fuel_set(cfg, true);
+    wasmtime_config_wasm_exceptions_set(cfg, true);
+    wasmtime_config_max_wasm_stack_set(cfg, std::size_t{512} * 1024);
+    // Explicit checks rather than signal handlers: the host's process keeps its own handlers
+    // (a crash reporter, a test runner, a sanitizer), and nothing here installs one.
+    wasmtime_config_signals_based_traps_set(cfg, false);
+    made->engine = wasm_engine_new_with_config(cfg);
+    made->linker = wasmtime_linker_new(made->engine);
+    define_imports(made->linker, made->error);
+    return made;
 }
 
-std::shared_ptr<BoxModule> find_kept(const std::string& digest) {
-    const std::lock_guard<std::mutex> hold(kept_lock());
-    auto& k = kept();
+/// The engine, for as long as this lives: a module holds one, and so does the opening of one.
+class EngineHeld {
+public:
+    EngineHeld() {
+        TheEngine& the = the_engine();
+        const std::lock_guard<std::mutex> hold(the.lock);
+        if (the.made == nullptr) {
+            the.made = make_engine();
+        }
+        ++the.held;
+        engine_ = the.made;
+    }
+    ~EngineHeld() {
+        TheEngine& the = the_engine();
+        const std::lock_guard<std::mutex> hold(the.lock);
+        --the.held;
+    }
+    EngineHeld(const EngineHeld&) = delete;
+    EngineHeld& operator=(const EngineHeld&) = delete;
+    Engine* operator->() const noexcept { return engine_; }
+
+private:
+    Engine* engine_ = nullptr;
+};
+
+} // namespace
+
+// ---- a compiled module --------------------------------------------------------------------------
+
+class BoxModule {
+public:
+    explicit BoxModule(wasmtime_module_t* module) : module_(module) {}
+    /// The ABI version the module's weave was built against, read when it was opened.
+    std::uint32_t version = 0;
+    std::string digest; ///< the SHA-256 of its bytes
+    /// What it keeps from one entry to the next beside its memory, in words; empty for a module
+    /// as wasm32 toolchains build them.
+    std::string beside_memory;
+    ~BoxModule() { wasmtime_module_delete(module_); }
+    BoxModule(const BoxModule&) = delete;
+    BoxModule& operator=(const BoxModule&) = delete;
+
+    wasmtime_module_t* get() const noexcept { return module_; }
+    const EngineHeld& runtime() const noexcept { return runtime_; }
+
+private:
+    EngineHeld runtime_; ///< let go after the module, which is of it
+    wasmtime_module_t* module_;
+};
+
+namespace {
+
+std::shared_ptr<BoxModule> find_kept(const EngineHeld& runtime, const std::string& digest) {
+    const std::lock_guard<std::mutex> hold(the_engine().lock);
+    auto& k = runtime->kept;
     for (auto it = k.begin(); it != k.end(); ++it) {
         if (it->digest == digest) {
             Kept found = std::move(*it);
@@ -218,11 +253,14 @@ std::shared_ptr<BoxModule> find_kept(const std::string& digest) {
     return nullptr;
 }
 
-void keep(const std::string& digest, std::shared_ptr<BoxModule> module) {
-    const std::lock_guard<std::mutex> hold(kept_lock());
-    auto& k = kept();
+void keep(const EngineHeld& runtime, const std::string& digest,
+          std::shared_ptr<BoxModule> module) {
+    std::deque<Kept> gone; // let go after the lock, which the end of a module takes
+    const std::lock_guard<std::mutex> hold(the_engine().lock);
+    auto& k = runtime->kept;
     k.push_front(Kept{digest, std::move(module)});
     while (k.size() > kBoxModulesKept) {
+        gone.push_back(std::move(k.back()));
         k.pop_back();
     }
 }
@@ -1226,6 +1264,52 @@ Refused imports_refused_in(std::string_view wasm) {
     return refused;
 }
 
+/// What `wasm` keeps between two entries beside its memory, read from its own global section, in
+/// words; empty when that is nothing. Every wasm32 toolchain keeps one global its code changes,
+/// the stack pointer, which is where it began whenever no entry runs: a second is state. A global
+/// whose first value is spelled in a way this does not read is taken for state.
+std::string beside_memory_in(std::string_view wasm) {
+    constexpr std::size_t kHeader = 8;
+    constexpr std::uint8_t kGlobalSection = 6;
+    constexpr std::uint8_t kI32 = 0x7f, kI64 = 0x7e, kI32Const = 0x41, kI64Const = 0x42, kEnd = 0x0b;
+    static constexpr const char* kUnread = "globals the box cannot read";
+    if (wasm.size() < kHeader) {
+        return "";
+    }
+    const auto* const first = reinterpret_cast<const std::uint8_t*>(wasm.data());
+    WasmBytes in{first + kHeader, first + wasm.size()};
+    while (in.left() > 0) {
+        const std::uint8_t id = in.byte();
+        const std::uint32_t size = in.number();
+        if (!in.ok || size > in.left()) {
+            return kUnread;
+        }
+        WasmBytes section{in.at, in.at + size};
+        in.at += size;
+        if (id != kGlobalSection) {
+            continue;
+        }
+        std::uint32_t changing = 0;
+        const std::uint32_t globals = section.number();
+        for (std::uint32_t i = 0; i < globals; ++i) {
+            const std::uint8_t type = section.byte();
+            changing += section.byte() != 0 ? 1u : 0u;
+            const std::uint8_t with = section.byte();
+            const bool plain_value = (type == kI32 && with == kI32Const) ||
+                                     (type == kI64 && with == kI64Const);
+            while (plain_value && section.ok && (section.byte() & 0x80) != 0) {
+            }
+            if (!plain_value || section.byte() != kEnd || !section.ok) {
+                return kUnread;
+            }
+        }
+        if (changing > 1) {
+            return std::to_string(changing) + " globals its code changes";
+        }
+    }
+    return "";
+}
+
 /// Every import of the compiled `module` the box does not define.
 Refused undefined_imports(const wasmtime_module_t* module) {
     Refused refused;
@@ -1279,8 +1363,8 @@ bool export_func(Box& b, const char* name, wasmtime_func_t& out) {
 /// a module that says its version runs lacking other exports, and they are kept in `missing`.
 /// The module's start is an entry of its own, or runs on what `lent` holds.
 bool instantiate(Box& b, std::string& why, bool judging = false, const Lent* lent = nullptr) {
-    Engine& en = engine();
-    b.store = wasmtime_store_new(en.engine, &b, nullptr);
+    const EngineHeld& runtime = b.module->runtime();
+    b.store = wasmtime_store_new(runtime->engine, &b, nullptr);
     b.cx = wasmtime_store_context(b.store);
     count(&BoxCounts::stores_opened);
     apply_limits(b);
@@ -1291,7 +1375,7 @@ bool instantiate(Box& b, std::string& why, bool judging = false, const Lent* len
     }
     wasm_trap_t* t = nullptr;
     if (wasmtime_error_t* err =
-            wasmtime_linker_instantiate(en.linker, b.cx, b.module->get(), &b.instance, &t)) {
+            wasmtime_linker_instantiate(runtime->linker, b.cx, b.module->get(), &b.instance, &t)) {
         why = "the module did not instantiate: " + error_text(err);
         return false;
     }
@@ -1743,9 +1827,9 @@ bool read_file(const std::string& path, std::string& bytes, std::string& error) 
 // ---- the backend's entry points -----------------------------------------------------------------
 
 std::shared_ptr<BoxModule> box_open(const std::string& path, std::string& error) {
-    Engine& en = engine();
-    if (!en.error.empty()) {
-        error = en.error;
+    const EngineHeld runtime;
+    if (!runtime->error.empty()) {
+        error = runtime->error;
         return nullptr;
     }
     std::string bytes;
@@ -1753,7 +1837,7 @@ std::shared_ptr<BoxModule> box_open(const std::string& path, std::string& error)
         return nullptr;
     }
     const std::string digest = sha256_hex_prefix(bytes, 32);
-    if (std::shared_ptr<BoxModule> found = find_kept(digest)) {
+    if (std::shared_ptr<BoxModule> found = find_kept(runtime, digest)) {
         return found; // judged whole when it was first opened, and unchanged since
     }
     // Refused by name before anything is compiled: the compiler has not read the module.
@@ -1763,7 +1847,7 @@ std::shared_ptr<BoxModule> box_open(const std::string& path, std::string& error)
     }
     wasmtime_module_t* compiled = nullptr;
     if (wasmtime_error_t* err =
-            wasmtime_module_new(en.engine, reinterpret_cast<const std::uint8_t*>(bytes.data()),
+            wasmtime_module_new(runtime->engine, reinterpret_cast<const std::uint8_t*>(bytes.data()),
                                 bytes.size(), &compiled)) {
         error = "the module did not compile: " + error_text(err);
         return nullptr;
@@ -1808,7 +1892,9 @@ std::shared_ptr<BoxModule> box_open(const std::string& path, std::string& error)
         return nullptr;
     }
     module->version = said.abi_version;
-    keep(digest, module);
+    module->digest = digest;
+    module->beside_memory = beside_memory_in(bytes);
+    keep(runtime, digest, module);
     return module;
 }
 
@@ -1937,6 +2023,111 @@ void* box_make(const std::shared_ptr<BoxModule>& module, ZenByteSink refusal,
         return nullptr;
     }
     return b.release();
+}
+
+bool box_carry(const void* instance, BoxCarried& out, std::string& why) {
+    const auto* b = static_cast<const Box*>(instance);
+    if (!live(*b)) {
+        why = "its box is quarantined after a trap";
+        return false;
+    }
+    if (!b->module->beside_memory.empty()) {
+        why = "its module keeps " + b->module->beside_memory +
+              " from one entry to the next, and its memory is all that goes";
+        return false;
+    }
+    out.digest = b->module->digest;
+    out.memory.assign(reinterpret_cast<const char*>(wasmtime_memory_data(b->cx, &b->memory)),
+                      wasmtime_memory_data_size(b->cx, &b->memory));
+    out.weave = b->weave;
+    out.reloads = b->reloads;
+    out.last_good = b->last_good;
+    out.have_good = b->have_good;
+    out.made_with = b->made_with;
+    out.made = b->made;
+    return true;
+}
+
+void* box_settle(const std::shared_ptr<BoxModule>& module, const BoxCarried& from,
+                 std::string& why) {
+    constexpr std::size_t kPage = 65536;
+    if (module->digest != from.digest) {
+        why = "the module there is another than the one it runs";
+        return nullptr;
+    }
+    if (from.memory.size() % kPage != 0 || from.reloads < 0) {
+        why = "what the giver says of its box is of none";
+        return nullptr;
+    }
+    auto b = std::make_unique<Box>();
+    b->module = module;
+    b->made = from.made;
+    b->made_with = from.made_with;
+    // Room for what it holds; the grant it gets here judges that at its mounting (`box_mount`).
+    b->memory_limit = std::max(kBoxDefaultMemoryBytes,
+                               static_cast<std::int64_t>(from.memory.size()));
+    const auto fail = [&b] {
+        drop_store(*b);
+        return static_cast<void*>(nullptr);
+    };
+    // Its static initialisation runs, as in every instance, and all it did is written over.
+    if (!instantiate(*b, why)) {
+        return fail();
+    }
+    const std::size_t has = wasmtime_memory_data_size(b->cx, &b->memory);
+    if (from.memory.size() < has) {
+        why = "its memory is " + std::to_string(from.memory.size()) +
+              " bytes, and a box of this module holds no less than " + std::to_string(has);
+        return fail();
+    }
+    std::uint64_t before = 0;
+    if (from.memory.size() > has) {
+        if (wasmtime_error_t* err = wasmtime_memory_grow(
+                b->cx, &b->memory, (from.memory.size() - has) / kPage, &before)) {
+            why = "its memory could not be had: " + error_text(err);
+            return fail();
+        }
+    }
+    std::memcpy(wasmtime_memory_data(b->cx, &b->memory), from.memory.data(), from.memory.size());
+    b->weave = from.weave;
+    b->reloads = from.reloads;
+    b->last_good = from.last_good;
+    b->have_good = from.have_good;
+    // Asked of the weave itself, as when it was made: the first entry it takes here.
+    const std::int64_t named = max_reloads_of(*b, why);
+    b->reloads_capped = named > kBoxMaxReloads;
+    b->max_reloads = std::min(named, kBoxMaxReloads);
+    if (!why.empty()) {
+        why = "the module trapped saying its lifecycle policy: " + why;
+        return fail();
+    }
+    return b.release();
+}
+
+bool box_rest() {
+    TheEngine& the = the_engine();
+    std::deque<Kept> gone; // let go outside the lock, which the end of a module takes
+    {
+        const std::lock_guard<std::mutex> hold(the.lock);
+        if (the.made != nullptr) {
+            gone.swap(the.made->kept);
+        }
+    }
+    gone.clear();
+    Engine* last = nullptr;
+    {
+        const std::lock_guard<std::mutex> hold(the.lock);
+        if (the.held != 0) {
+            return false;
+        }
+        last = std::exchange(the.made, nullptr);
+    }
+    if (last != nullptr) {
+        wasmtime_linker_delete(last->linker);
+        wasm_engine_delete(last->engine);
+        delete last;
+    }
+    return true;
 }
 
 bool box_mount(void* instance, const Grant& grant, std::string& why) {

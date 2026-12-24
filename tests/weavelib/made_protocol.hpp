@@ -21,7 +21,8 @@ struct MadeSetup {
     ZEN_SHAPE(MadeSetup, 1, ZEN_FIELD(place), ZEN_FIELD(limit));
 };
 
-/// Asks the probe what it was made with.
+/// Asks the probe what it was made with; `kMadeTrap` has its WebAssembly build trap instead.
+constexpr std::int64_t kMadeTrap = -1;
 struct MadeAsk {
     std::int64_t n = 0;
     ZEN_SHAPE(MadeAsk, 1, ZEN_FIELD(n));

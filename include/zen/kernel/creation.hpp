@@ -33,6 +33,12 @@ public:
         c.text_ = serialize(value);
         return c;
     }
+    /// A value by its canonical bytes, as somebody else holds them; empty bytes name none.
+    static Creation canonical(std::string bytes) {
+        Creation c;
+        c.text_ = std::move(bytes);
+        return c;
+    }
     /// A value in its JSON form (`{"zen":1,"schema":...,"version":...,"fields":{...}}`), as a plan
     /// row or a load message carries it; empty text names none.
     static Creation json(std::string text) {

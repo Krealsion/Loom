@@ -159,10 +159,10 @@ Laws LIFE-01 to LIFE-08 in [lifecycle](../laws/lifecycle-laws.md), PR-01 to PR-0
 
 Laws KERN-01 to KERN-06 in [kernel](../laws/kernel-laws.md), and POP-05; reference
 [kernel](../reference/kernel.md) and [dynamic ABI](../reference/dynamic-abi.md); guide
-[dynamic weaves](../guides/dynamic-weaves.md); the suites `kernel`, `adoption`, `manager`,
-`dispatch_loaded`, `joint`, `admission` and `capabilities` where the kernel is built and
-`schema_codec` everywhere, and the entries `weave_contract` and `weave_population`, with
-`weave_reload` on Windows.
+[dynamic weaves](../guides/dynamic-weaves.md); the suites `kernel`, `adoption`,
+`between_looms`, `manager`, `dispatch_loaded`, `joint`, `admission` and `capabilities` where the
+kernel is built and `schema_codec` everywhere, and the entries `weave_contract` and
+`weave_population`, with `weave_reload` on Windows.
 
 - **Every loadable weave target, the test fixtures included, goes through
   `loom_weave_build_contract()`.** [More build rules](../../CONTRIBUTING.md#more-build-rules) and
