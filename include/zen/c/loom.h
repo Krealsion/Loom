@@ -240,7 +240,8 @@ LOOM_C_API const LoomSchema* loom_value_schema(const LoomValue* value);
 /* Set field `index` of a record, or hold case `index` of a union (which lets go of the case held
  * before). Kept as given: the gate judges it later. LOOM_ERR_ARGUMENT for an index the shape does
  * not have, LOOM_ERR_KIND for a union's case that carries nothing (loom_value_choose holds one).
- * The `_value` and `_list` forms take the value or list they are given, whatever they return. */
+ * The `_value` and `_list` forms take the value or list they are given, whatever they return; only
+ * a value given to itself is refused, LOOM_ERR_ARGUMENT, and stays the caller's. */
 LOOM_C_API LoomStatus loom_value_set_int(LoomValue* value, size_t index, int64_t v);
 LOOM_C_API LoomStatus loom_value_set_float(LoomValue* value, size_t index, double v);
 LOOM_C_API LoomStatus loom_value_set_bool(LoomValue* value, size_t index, uint32_t v);
@@ -279,7 +280,8 @@ LOOM_C_API LoomStatus loom_value_list(const LoomValue* value, size_t index,
 /* An empty list, for a list field or a list in a list. */
 LOOM_C_API LoomStatus loom_list_new(LoomList** out);
 LOOM_C_API void loom_list_free(LoomList* list);
-/* Append one element. The `_value` and `_list` forms take what they are given. */
+/* Append one element. The `_value` and `_list` forms take what they are given; only a list given
+ * to itself is refused, LOOM_ERR_ARGUMENT, and stays the caller's. */
 LOOM_C_API LoomStatus loom_list_add_int(LoomList* list, int64_t v);
 LOOM_C_API LoomStatus loom_list_add_float(LoomList* list, double v);
 LOOM_C_API LoomStatus loom_list_add_bool(LoomList* list, uint32_t v);
