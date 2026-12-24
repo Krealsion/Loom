@@ -243,7 +243,10 @@ MEANS
   adopter's gate;
 - the adopter's bus publishes one `loom.kernel.Adopted`, from the host, which no weave can say;
 - nothing is released or adopted while either bus is dispatching, so no weave leaves from under
-  its own handler (LIFE-06).
+  its own handler (LIFE-06);
+- all of this holds between Kernels of two copies of Loom in the process: the release crosses by a
+  C door that answers only to the offer's number, which it does not show, and what it says is
+  admitted by the adopter's gate.
 
 DOES NOT MEAN
 - that the giver's grant comes with it: its baseline on the adopter is the adopter's policy's, at
@@ -268,4 +271,8 @@ published once by the host, the waiting envelopes delivered once in order and lo
 copy given each of them, an ask waiting for a moved weave ended once, a moved weave's kept answer
 unspendable and a copy's, a moved weave told its kept ask ended with the late answer logged as
 moved, and no release or adoption from inside the weave's own handler or while a bus dispatches
-(a use after free under the sanitizer before that guard).
+(a use after free under the sanitizer before that guard); `Released::between_looms` and
+`Kernel::adopt(const ZenHandOver*)` (`zen/kernel/hand_over.h`); suite `between_looms`: the same
+between a program and a library that each hold a Loom, the weave serving on once its giver's library
+is closed, a stranger in either copy told nothing, a giver that keeps the weave after all, and doors
+of another version, without slots, or saying what no Loom says, each refused with nothing changed.

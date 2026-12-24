@@ -3,7 +3,9 @@
 
 #include <zen/kernel/kernel.hpp>
 
+#include "../detail/sha256.hpp"
 #include "../host/secure_random.hpp"
+#include "crossing.hpp"
 
 #include <zen/content_id.hpp>
 #include <zen/kernel/adopted.hpp>
@@ -13,16 +15,20 @@
 #include <zen/value.hpp>
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -270,6 +276,15 @@ public:
     LoadedLibrary& operator=(const LoadedLibrary&) = delete;
     LoadedLibrary(LoadedLibrary&&) = delete;
     LoadedLibrary& operator=(LoadedLibrary&&) = delete;
+
+    /// Whether it is a module, whose instances live in a box of this copy of Loom.
+    bool boxed() const noexcept {
+#if defined(LOOM_ENABLE_WASM)
+        return module_ != nullptr;
+#else
+        return false;
+#endif
+    }
 
     /// The descriptor this image's instances are driven through, as this host reads it, or null
     /// with `error` set. A library's is read once and kept here, with the image it describes.
@@ -1405,18 +1420,53 @@ KernelLifetimeCounts kernel_lifetime_counts() noexcept {
 
 namespace {
 
-/// The Kernels alive in this process, by identity, and the one lock under which any Kernel's
+/// The Kernels of this copy of Loom, by identity, and the one lock under which any Kernel's
 /// open offers are read or changed, since a giver reserves an offer its maker holds. Never
-/// destroyed, so a Kernel that outlives the static objects still finds it.
+/// destroyed, so a Kernel that outlives the static objects still finds it; and holding no memory
+/// of its own once the last Kernel and release are gone, so an image that is closed with a Loom
+/// inside leaves nothing behind.
 struct Adoptions {
     std::mutex lock;
-    std::map<std::uint64_t, Kernel*> kernels;
+    std::vector<std::pair<std::uint64_t, Kernel*>> kernels;
     std::uint64_t next_identity = 1;
     std::uint64_t next_reservation = 1;
+    /// The numbers of the offers of other copies of Loom that a release of this one holds. Their
+    /// makers cannot be asked from here, so this copy keeps to one release an offer by itself.
+    std::vector<std::string> held_elsewhere;
+
+    Kernel* find(std::uint64_t identity) const {
+        for (const auto& [id, kernel] : kernels) {
+            if (id == identity) {
+                return kernel;
+            }
+        }
+        return nullptr;
+    }
+    /// False when a release holds it already.
+    bool hold_elsewhere(const std::string& number) {
+        if (std::find(held_elsewhere.begin(), held_elsewhere.end(), number) !=
+            held_elsewhere.end()) {
+            return false;
+        }
+        held_elsewhere.push_back(number);
+        return true;
+    }
+    void free_elsewhere(const std::string& number) { drop(held_elsewhere, number); }
+    void leave(std::uint64_t identity, Kernel* kernel) { drop(kernels, {identity, kernel}); }
+
+private:
+    template <class T>
+    static void drop(std::vector<T>& from, const std::type_identity_t<T>& what) {
+        from.erase(std::remove(from.begin(), from.end(), what), from.end());
+        if (from.empty()) {
+            std::vector<T>().swap(from);
+        }
+    }
 };
 
 Adoptions& adoptions() {
-    static Adoptions* const all = new Adoptions;
+    alignas(Adoptions) static unsigned char room[sizeof(Adoptions)];
+    static Adoptions* const all = new (room) Adoptions;
     return *all;
 }
 
@@ -1424,11 +1474,39 @@ std::uint64_t join_adoptions(Kernel* kernel) {
     Adoptions& all = adoptions();
     const std::lock_guard<std::mutex> hold(all.lock);
     const std::uint64_t id = all.next_identity++;
-    all.kernels.emplace(id, kernel);
+    all.kernels.emplace_back(id, kernel);
     return id;
 }
 
 } // namespace
+
+namespace detail {
+
+/// What a release to another copy of Loom answers that copy's Kernel from: the release's own facts,
+/// and the giver, found again each time. The door is this struct's first use and points back at it.
+struct Crossing {
+    ZenHandOver door{};
+    std::uint64_t giver = 0;
+    std::string name;
+    std::string number;
+    ReleaseKind kind = ReleaseKind::Move;
+    ParticipantRef weave{};
+    bool adopted = false;
+
+    static std::shared_ptr<Crossing> of(std::uint64_t giver, const std::string& name,
+                                        const std::string& number, ReleaseKind kind,
+                                        const ParticipantRef& weave);
+
+    /// The giver, when `offered` is the number of the offer this was released to and the giver may
+    /// let the weave go now; null with the reason otherwise.
+    Kernel* ready(const char* offered, std::string& why) const;
+    ZenStatus open(const char* offered, ZenRunningWeave* running, std::string& release,
+                   std::string& why) const;
+    ZenStatus take(const char* offered, std::uint64_t adopter, const std::string& adopter_loom,
+                   const std::string& where, std::string& waiting, std::string& why);
+};
+
+} // namespace detail
 
 const char* name_of(ReleaseKind kind) noexcept {
     switch (kind) {
@@ -1442,7 +1520,8 @@ const char* name_of(ReleaseKind kind) noexcept {
 
 Released::Released(Released&& other) noexcept
     : name_(std::move(other.name_)), giver_(other.giver_), offer_(std::move(other.offer_)),
-      kind_(other.kind_), weave_(other.weave_), reservation_(other.reservation_) {
+      kind_(other.kind_), weave_(other.weave_), reservation_(other.reservation_),
+      crossing_(std::move(other.crossing_)) {
     other.reservation_ = 0;
     other.giver_ = 0;
 }
@@ -1456,6 +1535,7 @@ Released& Released::operator=(Released&& other) noexcept {
         kind_ = other.kind_;
         weave_ = other.weave_;
         reservation_ = other.reservation_;
+        crossing_ = std::move(other.crossing_);
         other.reservation_ = 0;
         other.giver_ = 0;
     }
@@ -1470,9 +1550,12 @@ void Released::forget() noexcept {
         // and has not spent or withdrawn it.
         Adoptions& all = adoptions();
         const std::lock_guard<std::mutex> hold(all.lock);
-        auto maker = all.kernels.find(offer_.kernel);
-        if (maker != all.kernels.end()) {
-            for (Kernel::OpenOffer& open : maker->second->offers_) {
+        if (crossing_ && !crossing_->adopted) {
+            all.free_elsewhere(offer_.number);
+        }
+        Kernel* const maker = crossing_ ? nullptr : all.find(offer_.kernel);
+        if (maker != nullptr) {
+            for (Kernel::OpenOffer& open : maker->offers_) {
                 if (open.reserved_by == reservation_) {
                     open.reserved_by = 0;
                 }
@@ -1484,6 +1567,7 @@ void Released::forget() noexcept {
     offer_ = AdoptionOffer{};
     weave_ = loom::ParticipantRef{};
     reservation_ = 0;
+    crossing_.reset();
 }
 
 Kernel::Kernel(loom::Switchboard& bus)
@@ -1499,7 +1583,7 @@ Kernel::~Kernel() {
     {
         Adoptions& all = adoptions();
         const std::lock_guard<std::mutex> hold(all.lock);
-        all.kernels.erase(identity_);
+        all.leave(identity_, this);
     }
     // The names are copied first because unloading one artifact can release
     // ANOTHER: taking a weave off the bus can invalidate a prepared replacement,
@@ -2116,7 +2200,57 @@ Kernel::OpenOffer* Kernel::open_offer(std::vector<OpenOffer>& offers, const std:
 
 namespace {
 std::string kernel_named(std::uint64_t identity) { return "Kernel " + std::to_string(identity); }
+
+/// Which offer a door between two copies of Loom is for, told without the offer's number.
+std::string digest_of(std::string_view number) { return detail::sha256_hex_prefix(number, 32); }
+
+constexpr std::string_view kOfferText = "loom-adoption-offer:1:";
 } // namespace
+
+std::string_view Kernel::loom_mark() noexcept {
+    // It names a copy and guards nothing: with no random source it is empty, and so is every
+    // offer. Characters and no string, for what `Adoptions` says of an image that is closed.
+    static const std::array<char, 16> mark = [] {
+        std::array<char, 16> out{};
+        const std::string from = host::secure_random_hex(out.size() / 2);
+        std::copy_n(from.begin(), (std::min)(from.size(), out.size()), out.begin());
+        return out;
+    }();
+    return mark[0] == '\0' ? std::string_view() : std::string_view(mark.data(), mark.size());
+}
+
+std::string AdoptionOffer::text() const {
+    if (!valid()) {
+        return {};
+    }
+    return std::string(kOfferText) + (loom.empty() ? std::string(Kernel::loom_mark()) : loom) +
+           ":" + std::to_string(kernel) + ":" + number;
+}
+
+AdoptionOffer AdoptionOffer::from_text(std::string_view text) {
+    const auto hex = [](std::string_view s, std::size_t digits) {
+        return s.size() == digits && s.find_first_not_of("0123456789abcdef") == s.npos;
+    };
+    if (text.substr(0, kOfferText.size()) != kOfferText) {
+        return {};
+    }
+    text.remove_prefix(kOfferText.size());
+    const std::size_t first = text.find(':');
+    const std::size_t last = text.rfind(':');
+    if (first == text.npos || last == first) {
+        return {};
+    }
+    AdoptionOffer out;
+    const std::string_view id = text.substr(first + 1, last - first - 1);
+    const auto read = std::from_chars(id.data(), id.data() + id.size(), out.kernel);
+    if (read.ec != std::errc{} || read.ptr != id.data() + id.size() || out.kernel == 0 ||
+        !hex(text.substr(0, first), 16) || !hex(text.substr(last + 1), 32)) {
+        return {};
+    }
+    out.loom = text.substr(0, first);
+    out.number = text.substr(last + 1);
+    return out;
+}
 
 AdoptionOffer Kernel::offer_adoption() {
     // 16 bytes: a number no other Kernel, and no guess, will name while the offer is open.
@@ -2129,11 +2263,12 @@ AdoptionOffer Kernel::offer_adoption() {
         return {};
     }
     offers_.push_back(OpenOffer{number, 0});
-    return AdoptionOffer{identity_, std::move(number)};
+    return AdoptionOffer{identity_, std::move(number), std::string(loom_mark())};
 }
 
 bool Kernel::withdraw_offer(const AdoptionOffer& offer) {
-    if (offer.kernel != identity_ || offer.number.empty()) {
+    if (offer.kernel != identity_ || offer.number.empty() ||
+        (!offer.loom.empty() && offer.loom != loom_mark())) {
         return false;
     }
     const std::lock_guard<std::mutex> hold(adoptions().lock);
@@ -2179,21 +2314,40 @@ bool Kernel::release_as(ReleaseKind kind, const std::string& name, const Adoptio
         said = "'" + name + "' is not a live weave this Kernel can give: it is " + name_of(now);
         return false;
     }
-    if (offer.kernel == identity_) {
+    const bool elsewhere = !offer.loom.empty() && offer.loom != loom_mark();
+    if (elsewhere && !offer.valid()) {
+        said = "the offer is empty";
+        return false;
+    }
+    if (elsewhere && kind == ReleaseKind::Move && it->second.lib->boxed()) {
+        said = "'" + name + "' runs in a box of this copy of Loom, which does not go to another "
+               "with it: it is copied there, not moved";
+        return false;
+    }
+    if (!elsewhere && offer.kernel == identity_) {
         said = "the offer is this Kernel's own: a weave is released to another Kernel";
         return false;
     }
     Released made;
-    {
+    if (elsewhere) {
         Adoptions& all = adoptions();
         const std::lock_guard<std::mutex> hold(all.lock);
-        auto maker = all.kernels.find(offer.kernel);
-        if (maker == all.kernels.end()) {
+        if (!all.hold_elsewhere(offer.number)) {
+            said = "a weave is already released to that offer of " + kernel_named(offer.kernel) +
+                   " of another copy of Loom";
+            return false;
+        }
+        made.reservation_ = all.next_reservation++;
+    } else {
+        Adoptions& all = adoptions();
+        const std::lock_guard<std::mutex> hold(all.lock);
+        Kernel* const maker = all.find(offer.kernel);
+        if (maker == nullptr) {
             said = "no Kernel in this process made the offer: " + kernel_named(offer.kernel) +
                    " is not here";
             return false;
         }
-        OpenOffer* open = open_offer(maker->second->offers_, offer.number);
+        OpenOffer* open = open_offer(maker->offers_, offer.number);
         if (open == nullptr) {
             said = "the offer is not open on " + kernel_named(offer.kernel) +
                    ": it never made that number, or the offer was withdrawn or spent";
@@ -2211,6 +2365,9 @@ bool Kernel::release_as(ReleaseKind kind, const std::string& name, const Adoptio
     made.offer_ = offer;
     made.kind_ = kind;
     made.weave_ = bus_.participant(it->second.id);
+    if (elsewhere) {
+        made.crossing_ = detail::Crossing::of(identity_, name, offer.number, kind, made.weave_);
+    }
     *out = std::move(made); // a release `out` held before frees its own offer
     return true;
 }
@@ -2221,6 +2378,10 @@ LoadResult Kernel::adopt(Released&& released) {
                            "adopted, or never made)"};
     }
     const std::string name = released.name_;
+    if (released.crossing_) {
+        return {false, {}, "'" + name + "' is released to an offer of another copy of Loom, not to " +
+                               kernel_named(identity_)};
+    }
     if (released.offer_.kernel != identity_) {
         return {false, {}, "'" + name + "' is released to an offer of " +
                                kernel_named(released.offer_.kernel) + ", not to " +
@@ -2239,12 +2400,11 @@ LoadResult Kernel::adopt(Released&& released) {
             return {false, {}, "the offer '" + name + "' was released to is not open here: it "
                                    "was spent or withdrawn"};
         }
-        auto found = all.kernels.find(released.giver_);
-        if (found == all.kernels.end()) {
+        giver = all.find(released.giver_);
+        if (giver == nullptr) {
             return {false, {}, "the Kernel that released '" + name + "', " +
                                    kernel_named(released.giver_) + ", is gone"};
         }
-        giver = found->second;
     }
     if (&giver->bus_ == &bus_) {
         return {false, {}, "'" + name + "' is on this Kernel's own bus: a weave is adopted from "
@@ -2294,13 +2454,9 @@ LoadResult Kernel::adopt(Released&& released) {
     return adopted;
 }
 
-LoadResult Kernel::adopt_move(Kernel& giver, const std::string& name,
-                              const std::vector<std::string>& roles) {
-    const Loaded& from = giver.libs_.at(name);
-    const std::string path = from.path;
-    const loom::WeaveId was = from.id;
-    HostAdapter* const leaving = from.adapter;
-    void* const instance = leaving->instance();
+LoadResult Kernel::mount_running(const std::string& name, const std::vector<std::string>& roles,
+                                 const std::string& path, const ZenWeaveAbi& running,
+                                 void* instance, const ReadMaking& made, HostAdapter*& mounted) {
     Grant grant;
     const BuildIdentity build(path);
     {
@@ -2322,14 +2478,16 @@ LoadResult Kernel::adopt_move(Kernel& giver, const std::string& name,
     if (abi == nullptr) {
         return {false, {}, error};
     }
-    if (abi->create != from.abi->create || abi->destroy != from.abi->destroy ||
-        abi->handle != from.abi->handle || abi->snapshot != from.abi->snapshot) {
+    if (abi->create != running.create || abi->destroy != running.destroy ||
+        abi->handle != running.handle || abi->snapshot != running.snapshot) {
         return {false, {}, "the image at " + path + " is not the one '" + name +
                                "' runs: its code is elsewhere"};
     }
+    std::optional<Value> made_with;
+    if (!made(*lib, abi, made_with, error)) {
+        return {false, {}, "adoption refused: " + error};
+    }
     std::unique_ptr<HostAdapter> adapter;
-    HostAdapter* raw = nullptr;
-    loom::WeaveId id{};
     try {
         Manifest mf = reconstruct(abi, instance);
         {
@@ -2348,16 +2506,43 @@ LoadResult Kernel::adopt_move(Kernel& giver, const std::string& name,
         adapter = std::make_unique<HostAdapter>(abi, instance, lib, std::move(mf.accepted),
                                                 std::move(mf.state), &bus_, std::move(mf.claims),
                                                 std::move(mf.emits), std::move(mf.provides));
-        raw = adapter.get();
-        // Until it is registered the instance stays its giver's: a refused registration destroys
-        // the adapter and must leave the weave whole.
+        HostAdapter* const raw = adapter.get();
+        // Until its giver lets it go the instance stays the giver's: a refused registration
+        // destroys the adapter and must leave the weave whole.
         raw->give_up();
-        id = bus_.register_weave(std::move(adapter), std::move(grant), roles);
+        const loom::WeaveId id = bus_.register_weave(std::move(adapter), std::move(grant), roles);
         libs_.emplace(name, Loaded{name, std::move(lib), abi, raw, id, std::move(mf.schemas),
-                                   std::move(baseline), from.made_with, path});
+                                   std::move(baseline), std::move(made_with), path});
+        mounted = raw;
+        return {true, id, ""};
     } catch (const std::exception& e) {
         adapter.reset(); // keeps the instance: it was given up above, or never reached an adapter
         return {false, {}, std::string("adoption refused: ") + e.what()};
+    }
+}
+
+void Kernel::settle(const std::string& name, loom::WeaveId id, HostAdapter& mounted) {
+    mounted.own_instance();
+    mounted.set_self(id);
+    mounted.attach(this, name);
+}
+
+LoadResult Kernel::adopt_move(Kernel& giver, const std::string& name,
+                              const std::vector<std::string>& roles) {
+    const Loaded& from = giver.libs_.at(name);
+    const loom::WeaveId was = from.id;
+    HostAdapter* const leaving = from.adapter;
+    HostAdapter* raw = nullptr;
+    const LoadResult mounted = mount_running(
+        name, roles, from.path, *from.abi, leaving->instance(),
+        [&from](const LoadedLibrary&, const ZenWeaveAbi*, std::optional<Value>& made,
+                std::string&) {
+            made = from.made_with;
+            return true;
+        },
+        raw);
+    if (!mounted.ok) {
+        return mounted;
     }
     // NOTHING BELOW REFUSES. The weave is registered here; what was waiting for it there comes
     // with it, and it leaves the giver's bus, which ends what it was to answer there (ANS-04).
@@ -2367,12 +2552,10 @@ LoadResult Kernel::adopt_move(Kernel& giver, const std::string& name,
     std::unique_ptr<loom::Weave> left = giver.bus_.unregister_weave(was);
     left.reset(); // the giver's adapter goes, and takes its record with it; the instance stays
     giver.forget(name);
-    raw->own_instance();
-    raw->set_self(id);
-    raw->attach(this, name);
+    settle(name, mounted.id, *raw);
     giver.note_given(GivenAway{name, ReleaseKind::Move, identity_, waiting.seqs});
-    WeaveTransfer::deliver_waiting(bus_, id, std::move(waiting));
-    return {true, id, ""};
+    WeaveTransfer::deliver_waiting(bus_, mounted.id, std::move(waiting));
+    return mounted;
 }
 
 LoadResult Kernel::adopt_copy(Kernel& giver, const std::string& name,
@@ -2404,6 +2587,423 @@ LoadResult Kernel::adopt_copy(Kernel& giver, const std::string& name,
     giver.note_given(GivenAway{name, ReleaseKind::Copy, identity_, waiting.seqs});
     WeaveTransfer::deliver_waiting(bus_, copied.id, std::move(waiting));
     return copied;
+}
+
+// ---- between two copies of Loom -------------------------------------------------------------
+
+namespace {
+
+void write_to(const ZenByteSink& sink, const std::string& bytes) {
+    if (sink.write != nullptr) {
+        sink.write(sink.ctx, reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
+    }
+}
+
+/// Whether `bus` has `id` accept this shape. What it does not accept would be refused at its turn
+/// here, and has no shape to be read by on the other side, so it stays to be refused.
+bool accepted_by(const Switchboard& bus, WeaveId id, const Schema& shape) {
+    for (const auto& each : bus.accepted_schemas(id)) {
+        if (each->name() == shape.name() && each->version() == shape.version()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+extern "C" {
+
+static ZenStatus zen_crossing_open(void* ctx, const char* number, ZenRunningWeave* running,
+                                   ZenByteSink release, ZenByteSink why) {
+    return seam_guarded([&]() -> ZenStatus {
+        std::string said;
+        std::string words;
+        const ZenStatus st =
+            static_cast<const detail::Crossing*>(ctx)->open(number, running, said, words);
+        write_to(st == ZEN_OK ? release : why, st == ZEN_OK ? said : words);
+        return st;
+    });
+}
+
+static ZenStatus zen_crossing_take(void* ctx, const char* number, std::uint64_t adopter,
+                                   const char* adopter_loom, const char* where,
+                                   ZenByteSink waiting, ZenByteSink why) {
+    std::string said;
+    std::string words;
+    const ZenStatus st = seam_guarded([&]() -> ZenStatus {
+        return static_cast<detail::Crossing*>(ctx)->take(
+            number, adopter, adopter_loom != nullptr ? adopter_loom : "",
+            where != nullptr ? where : "another copy of Loom", said, words);
+    });
+    write_to(st == ZEN_OK ? waiting : why, st == ZEN_OK ? said : words);
+    return st;
+}
+
+} // extern "C"
+
+namespace detail {
+
+std::shared_ptr<Crossing> Crossing::of(std::uint64_t giver, const std::string& name,
+                                       const std::string& number, ReleaseKind kind,
+                                       const ParticipantRef& weave) {
+    auto made = std::make_shared<Crossing>();
+    made->giver = giver;
+    made->name = name;
+    made->number = number;
+    made->kind = kind;
+    made->weave = weave;
+    made->door.version = ZEN_HAND_OVER_VERSION;
+    made->door.size = sizeof(ZenHandOver);
+    made->door.ctx = made.get();
+    const std::string digest = digest_of(number);
+    std::copy_n(digest.data(), (std::min)(digest.size(), sizeof(made->door.offer_digest) - 1),
+                made->door.offer_digest);
+    made->door.open = &zen_crossing_open;
+    made->door.take = &zen_crossing_take;
+    return made;
+}
+
+Kernel* Crossing::ready(const char* offered, std::string& why) const {
+    // The number first: whoever cannot name it is told nothing of the weave, not even that.
+    if (offered == nullptr || !host::constant_time_equal(number, offered)) {
+        why = "the release is to another offer";
+        return nullptr;
+    }
+    if (adopted) {
+        why = "'" + name + "' was adopted already";
+        return nullptr;
+    }
+    Kernel* from = nullptr;
+    {
+        Adoptions& all = adoptions();
+        const std::lock_guard<std::mutex> hold(all.lock);
+        from = all.find(giver);
+    }
+    if (from == nullptr) {
+        why = "the Kernel that released '" + name + "', " + kernel_named(giver) + ", is gone";
+        return nullptr;
+    }
+    if (WeaveTransfer::dispatching(from->bus_)) {
+        why = "the giver's bus is dispatching: '" + name + "' is adopted between turns";
+        return nullptr;
+    }
+    auto it = from->libs_.find(name);
+    if (it == from->libs_.end() || from->status(name) != ArtifactStatus::Live ||
+        from->bus_.participant(it->second.id) != weave) {
+        why = kernel_named(giver) + " no longer runs the weave it released as '" + name + "'";
+        return nullptr;
+    }
+    return from;
+}
+
+ZenStatus Crossing::open(const char* offered, ZenRunningWeave* running, std::string& release,
+                         std::string& why) const {
+    Kernel* const from = ready(offered, why);
+    if (from == nullptr) {
+        return ZEN_ERR_REFUSED;
+    }
+    const Kernel::Loaded& rec = from->libs_.at(name);
+    HandOverRelease said;
+    said.name = name;
+    said.kind = name_of(kind);
+    said.path = rec.path;
+    said.roles = from->bus_.roles_of(rec.id);
+    said.giver = std::to_string(giver);
+    said.loom = Kernel::loom_mark();
+    if (rec.made_with) {
+        said.made_with = as_field(serialize(*rec.made_with));
+    }
+    if (kind == ReleaseKind::Copy) {
+        try {
+            said.state = as_field(from->bus_.snapshot_bytes(rec.id));
+        } catch (const std::exception& e) {
+            why = "the original's state could not be read: " + std::string(e.what());
+            return ZEN_ERR_REFUSED;
+        }
+    } else if (running == nullptr || !ZEN_ABI_REACHES(running, ZenRunningWeave, instance)) {
+        why = "the adopter names no place for the running weave";
+        return ZEN_ERR_REFUSED;
+    } else {
+        running->abi = rec.abi;
+        running->instance = rec.adapter->instance();
+    }
+    release = bytes_of(said);
+    return ZEN_OK;
+}
+
+ZenStatus Crossing::take(const char* offered, std::uint64_t adopter,
+                         const std::string& adopter_loom, const std::string& where,
+                         std::string& out, std::string& why) {
+    Kernel* const from = ready(offered, why);
+    if (from == nullptr) {
+        return ZEN_ERR_REFUSED;
+    }
+    HostAdapter* const leaving = from->libs_.at(name).adapter;
+    const WeaveId was = from->libs_.at(name).id;
+    WaitingEnvelopes waiting;
+    const auto readable = [from, was](const Schema& shape) {
+        return accepted_by(from->bus_, was, shape);
+    };
+    if (kind == ReleaseKind::Copy) {
+        waiting = WeaveTransfer::copy_waiting(from->bus_, was, readable);
+    } else {
+        waiting = WeaveTransfer::take_waiting(from->bus_, was, where, readable);
+        leaving->give_up();
+        std::unique_ptr<loom::Weave> left = from->bus_.unregister_weave(was);
+        left.reset(); // the giver's adapter goes, with its record; the instance is the adopter's
+        from->forget(name);
+    }
+    adopted = true;
+    {
+        Adoptions& all = adoptions();
+        const std::lock_guard<std::mutex> hold(all.lock);
+        all.free_elsewhere(number); // spent, and the release holds it no longer
+    }
+    // It has left, so nothing below may answer that it has not: what cannot be written down is
+    // missed on the other side, which says so.
+    try {
+        HandOverWaiting said;
+        for (const WaitingEnvelopes::One& one : waiting.envelopes) {
+            said.envelopes.push_back({one.role, static_cast<std::int64_t>(one.notice),
+                                      static_cast<std::int64_t>(one.msg.correlation),
+                                      as_field(serialize(one.msg.payload))});
+        }
+        for (const AskFacts& ask : waiting.ended) {
+            said.ended.push_back({static_cast<std::int64_t>(ask.attempt),
+                                  static_cast<std::int64_t>(ask.target.value), ask.role, ask.shape,
+                                  static_cast<std::int64_t>(ask.version),
+                                  static_cast<std::int64_t>(ask.correlation)});
+        }
+        out = bytes_of(said);
+        from->note_given(GivenAway{name, kind, adopter, std::move(waiting.seqs), adopter_loom});
+    } catch (...) {
+        out.clear();
+    }
+    return ZEN_OK;
+}
+
+} // namespace detail
+
+bool Released::valid() const noexcept {
+    return reservation_ != 0 && (!crossing_ || !crossing_->adopted);
+}
+
+const ZenHandOver* Released::between_looms() const noexcept {
+    return valid() && crossing_ ? &crossing_->door : nullptr;
+}
+
+LoadResult Kernel::adopt(const ZenHandOver* release) {
+    if (release == nullptr) {
+        return {false, {}, "nothing to adopt: there is no release"};
+    }
+    if (release->version != ZEN_HAND_OVER_VERSION ||
+        !ZEN_ABI_REACHES(release, ZenHandOver, take) || release->open == nullptr ||
+        release->take == nullptr) {
+        return {false, {}, "the release is of another version of the hand-over between copies of "
+                           "Loom: it says version " +
+                               std::to_string(release->version) + ", and this Loom reads version " +
+                               std::to_string(ZEN_HAND_OVER_VERSION)};
+    }
+    if (WeaveTransfer::dispatching(bus_)) {
+        return {false, {}, "this Kernel's bus is dispatching: a weave is adopted between turns"};
+    }
+    // Which of this Kernel's offers it is for, by the digest. Only then is its number said, and
+    // only to this door, whose maker had to know it.
+    std::string number;
+    {
+        const char* const from = release->offer_digest;
+        const std::string digest(from, std::find(from, from + sizeof(release->offer_digest), '\0'));
+        const std::lock_guard<std::mutex> hold(adoptions().lock);
+        for (const OpenOffer& open : offers_) {
+            if (open.reserved_by == 0 && host::constant_time_equal(digest_of(open.number), digest)) {
+                number = open.number;
+            }
+        }
+    }
+    if (number.empty()) {
+        return {false, {}, "the release is to no offer that is open here: it is another Kernel's, "
+                           "or was spent or withdrawn"};
+    }
+    detail::HandOverRelease said;
+    ZenRunningWeave running{sizeof(ZenRunningWeave), nullptr, nullptr};
+    {
+        HostBytes release_bytes;
+        HostBytes words;
+        if (release->open(release->ctx, number.c_str(), &running,
+                          ZenByteSink{&release_bytes, &zen_host_sink},
+                          ZenByteSink{&words, &zen_host_sink}) != ZEN_OK) {
+            return {false, {}, "the giver refuses: " + words.bytes};
+        }
+        std::string why;
+        if (release_bytes.lost || !detail::read(release_bytes.bytes, said, why)) {
+            return {false, {}, "what the release says does not pass this Kernel's gate: " + why};
+        }
+    }
+    const bool moves = said.kind == name_of(ReleaseKind::Move);
+    if (said.name.empty() || (!moves && said.kind != name_of(ReleaseKind::Copy))) {
+        return {false, {}, "the release names no weave, or is neither a move nor a copy"};
+    }
+    if (libs_.count(said.name) != 0) {
+        return {false, {}, "already loaded: " + said.name};
+    }
+    for (const std::string& role : said.roles) {
+        if (bus_.role_holder(role).valid()) {
+            return {false, {}, "'" + said.name + "' holds the role '" + role +
+                                   "', which is held here: a weave is adopted whole or not at "
+                                   "all"};
+        }
+    }
+    std::string waiting;
+    const LoadResult adopted = moves ? move_between(*release, number, said, running, waiting)
+                                     : copy_between(*release, number, said, waiting);
+    if (!adopted.ok) {
+        return adopted;
+    }
+    {
+        const std::lock_guard<std::mutex> hold(adoptions().lock);
+        OpenOffer* open = open_offer(offers_, number);
+        if (open != nullptr) {
+            offers_.erase(offers_.begin() + (open - offers_.data()));
+        }
+    }
+    TakenIn taken;
+    taken.name = said.name;
+    taken.kind = moves ? ReleaseKind::Move : ReleaseKind::Copy;
+    taken.loom = said.loom;
+    (void)std::from_chars(said.giver.data(), said.giver.data() + said.giver.size(), taken.from);
+    taken.refused = deliver_from_bytes(adopted.id, waiting);
+    if (taken_.size() >= kMaxGivenAwayKept) {
+        taken_.erase(taken_.begin());
+    }
+    taken_.push_back(std::move(taken));
+    (void)bus_.publish(Message(to_value(Adopted{said.name, bus_.roles_of(adopted.id),
+                                                said.loom + "/" + said.giver, said.kind})));
+    return adopted;
+}
+
+namespace {
+
+/// The adopter runs it: the giver lets it go, or keeps it and says why.
+bool let_go(const ZenHandOver& door, const std::string& number, std::uint64_t adopter,
+            const std::string& name, std::string& waiting, std::string& why) {
+    const std::string where =
+        kernel_named(adopter) + " of another copy of Loom as '" + name + "'";
+    HostBytes held;
+    HostBytes words;
+    const std::string mark(Kernel::loom_mark());
+    if (door.take(door.ctx, number.c_str(), adopter, mark.c_str(), where.c_str(),
+                  ZenByteSink{&held, &zen_host_sink}, ZenByteSink{&words, &zen_host_sink}) !=
+        ZEN_OK) {
+        why = "the giver kept it: " + words.bytes;
+        return false;
+    }
+    if (!held.lost) {
+        waiting = std::move(held.bytes);
+    }
+    return true;
+}
+
+} // namespace
+
+LoadResult Kernel::move_between(const ZenHandOver& door, const std::string& number,
+                                const detail::HandOverRelease& said,
+                                const ZenRunningWeave& running, std::string& waiting) {
+    if (running.abi == nullptr || running.instance == nullptr ||
+        !ZEN_ABI_REACHES(running.abi, ZenWeaveAbi, handle)) {
+        return {false, {}, "the release of '" + said.name + "' names no running weave"};
+    }
+    HostAdapter* raw = nullptr;
+    const LoadResult mounted = mount_running(
+        said.name, said.roles, said.path, *running.abi, running.instance,
+        [&said](const LoadedLibrary& lib, const ZenWeaveAbi* abi, std::optional<Value>& made,
+                std::string& error) {
+            std::string declared;
+            return declared_creation(lib, abi, declared, error) &&
+                   judge_creation(declared,
+                                  Creation::canonical(detail::from_field(said.made_with)), made,
+                                  error);
+        },
+        raw);
+    if (!mounted.ok) {
+        return mounted;
+    }
+    std::string why;
+    if (!let_go(door, number, identity_, said.name, waiting, why)) {
+        // As if it had never been mounted. The record goes first, while its adapter is there to
+        // be detached; the adapter goes without the instance, which is its giver's.
+        forget(said.name);
+        bus_.unregister_weave(mounted.id).reset();
+        return {false, {}, why};
+    }
+    settle(said.name, mounted.id, *raw);
+    return mounted;
+}
+
+LoadResult Kernel::copy_between(const ZenHandOver& door, const std::string& number,
+                                const detail::HandOverRelease& said, std::string& waiting) {
+    const LoadResult copied =
+        load_impl(said.name, said.path, said.roles, AdmissionKind::Load, nullptr,
+                  Creation::canonical(detail::from_field(said.made_with)));
+    if (!copied.ok) {
+        return {false, {}, "copy refused: " + copied.error};
+    }
+    const ReviveOutcome revived = bus_.swap_state(copied.id, detail::from_field(said.state));
+    std::string why;
+    if (!revived.revived) {
+        why = "copy refused: this Kernel's gate refused the original's state: " +
+              revived.refusal.message();
+    } else if (let_go(door, number, identity_, said.name, waiting, why)) {
+        return copied;
+    }
+    unload(said.name);
+    return {false, {}, why};
+}
+
+std::vector<std::string> Kernel::deliver_from_bytes(loom::WeaveId id, const std::string& waiting) {
+    std::vector<std::string> refused;
+    detail::HandOverWaiting said;
+    std::string why;
+    if (!detail::read(waiting, said, why)) {
+        refused.push_back("what waited for it could not be read: " + why);
+        return refused;
+    }
+    WaitingEnvelopes read;
+    for (const detail::HandOverEnvelope& each : said.envelopes) {
+        const Unverified u = parse(detail::from_field(each.payload));
+        const std::shared_ptr<const Schema> door =
+            bus_.resolve_schema(u.claimed_name(), u.claimed_version());
+        const auto kind = static_cast<Provenance::Kind>(each.notice);
+        const bool notice = kind == Provenance::Kind::DispatchRefusal ||
+                            kind == Provenance::Kind::AskEnded;
+        if (!door || (!notice && kind != Provenance::Kind::None)) {
+            refused.push_back(u.claimed_name() + " v" + std::to_string(u.claimed_version()) +
+                              (door ? ": no notice this Loom knows" : ": no such shape here"));
+            continue;
+        }
+        Admission in = admit(u, door, bus_.registry());
+        if (!in.ok()) {
+            refused.push_back(u.claimed_name() + " v" + std::to_string(u.claimed_version()) +
+                              ": " + in.first_error().message());
+            continue;
+        }
+        read.envelopes.push_back(WaitingEnvelopes::One{
+            Message(std::move(in).value(), WeaveId{}, WeaveId{},
+                    static_cast<std::uint64_t>(each.correlation)),
+            each.role, kind});
+    }
+    for (const detail::HandOverAsk& each : said.ended) {
+        AskFacts ask;
+        ask.attempt = static_cast<std::uint64_t>(each.attempt);
+        ask.target = WeaveId{static_cast<std::uint64_t>(each.target)};
+        ask.role = each.role;
+        ask.shape = each.shape;
+        ask.version = static_cast<std::uint32_t>(each.version);
+        ask.correlation = static_cast<std::uint64_t>(each.correlation);
+        read.ended.push_back(std::move(ask));
+    }
+    WeaveTransfer::deliver_waiting(bus_, id, std::move(read));
+    return refused;
 }
 
 void Kernel::note_given(GivenAway given) {

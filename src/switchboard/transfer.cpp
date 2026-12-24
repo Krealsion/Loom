@@ -31,7 +31,7 @@ enum class Waiting : std::uint8_t {
 } // namespace
 
 WaitingEnvelopes WeaveTransfer::take_waiting(Switchboard& from, WeaveId id,
-                                             const std::string& where) {
+                                             const std::string& where, const Readable& readable) {
     WaitingEnvelopes out;
     const Switchboard::WeaveRecord* weave = from.find(id);
     if (weave == nullptr) {
@@ -61,7 +61,10 @@ WaitingEnvelopes WeaveTransfer::take_waiting(Switchboard& from, WeaveId id,
     };
     // The author is asked now, as delivery would ask it, because no later delivery can: on the
     // other bus the envelope is the host's send, and its author is not there to be asked.
-    const auto may_go = [&from](const Switchboard::Envelope& env) {
+    const auto may_go = [&from, &readable](const Switchboard::Envelope& env) {
+        if (readable && !readable(env.msg.payload.schema())) {
+            return false;
+        }
         if (!env.gated) {
             return true;
         }
@@ -141,7 +144,8 @@ WaitingEnvelopes WeaveTransfer::take_waiting(Switchboard& from, WeaveId id,
     return out;
 }
 
-WaitingEnvelopes WeaveTransfer::copy_waiting(const Switchboard& from, WeaveId id) {
+WaitingEnvelopes WeaveTransfer::copy_waiting(const Switchboard& from, WeaveId id,
+                                             const Readable& readable) {
     WaitingEnvelopes out;
     const Switchboard::WeaveRecord* weave = from.find(id);
     if (weave == nullptr) {
@@ -154,7 +158,8 @@ WaitingEnvelopes WeaveTransfer::copy_waiting(const Switchboard& from, WeaveId id
                 : std::find(weave->roles.begin(), weave->roles.end(), env.role) !=
                       weave->roles.end();
         if (!for_it || env.admission.present || env.answer_target.present ||
-            env.msg.provenance.dispatch_refused() || env.msg.provenance.ask_ended()) {
+            env.msg.provenance.dispatch_refused() || env.msg.provenance.ask_ended() ||
+            (readable && !readable(env.msg.payload.schema()))) {
             continue;
         }
         if (env.gated) {

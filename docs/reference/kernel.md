@@ -133,8 +133,8 @@ if (!giver.release("counter", offer, &out, &why)) { /* why */ } // 2. the giver 
 loom::LoadResult lr = target.adopt(std::move(out));          // 3. the target takes it, once
 ```
 
-1. **The offer.** `offer_adoption()` names the target's `identity()`, a number no other Kernel in
-   the process has had or will have, and 32 hexadecimal digits from the operating system's
+1. **The offer.** `offer_adoption()` names the target's `identity()`, a number no other Kernel of
+   this copy of Loom has had or will have, and 32 hexadecimal digits from the operating system's
    random source, which the target alone remembers. The giver is handed this value and no more.
    At most `Kernel::kMaxOpenOffers` offers are open at once; past it, or when the random source
    gives nothing, the offer comes back empty (`valid()` false). `withdraw_offer(offer)` closes
@@ -153,7 +153,7 @@ Each refusal is in words, and changes nothing:
 
 | Call | Refused when |
 |---|---|
-| `release`, `copy` | this Kernel's bus is dispatching; no live, unsealed weave is loaded as `name`; the offer is this Kernel's own; no Kernel in the process made it; it is not open there, being a guessed number, withdrawn or spent; a weave is already released to it |
+| `release`, `copy` | this Kernel's bus is dispatching; no live, unsealed weave is loaded as `name`; the offer is this Kernel's own; no Kernel of this copy of Loom made it; it is not open there, being a guessed number, withdrawn or spent; a weave is already released to it |
 | `adopt` | the release is empty (moved from, already adopted, or never made); its offer is another Kernel's, which the refusal names with this one; the offer is no longer open here; either Kernel's bus is dispatching; the giver is gone, shares this bus, or no longer runs the weave it released as it was then (unloaded, reloaded, revived or sealed since); a weave is loaded here as its name; one of its roles is held here; this Kernel's admission policy refuses it at either stage, as it would a load |
 | `adopt`, a move | the image at the weave's path is not the code it runs ("its code is elsewhere", a file rebuilt there opened from a private copy on POSIX), or Windows refuses to open the path ([opening a weave on Windows](#opening-a-weave-on-windows)); the bus refuses to register it |
 | `adopt`, a copy | the original's state cannot be read; the load of the image refuses; this Kernel's gate refuses the original's state |
@@ -226,6 +226,53 @@ Within one process native code shares one address space: the offer and the check
 Kernel that uses this API from taking a weave meant for another, and do not stop code that reads
 memory, as a grant bounds speech only
 ([capabilities](capabilities.md#the-grant-in-process)).
+
+### Between two copies of Loom
+
+A program and a library that each link Loom hold two copies of it, which share no object and may be
+two versions. A host that replaces its own code while it runs is one: its older core and its newer
+one are both there for a moment, and the weaves go from the one's Kernel to the other's. The three
+steps are the same, and so is all that is said above, but for how the offer and the release cross:
+
+```cpp
+std::string offer = target.offer_adoption().text();            // in the target's copy
+// ... the host hands the text to the giver's copy ...
+giver.release("counter", loom::AdoptionOffer::from_text(offer), &out, &why);
+const ZenHandOver* door = out.between_looms();                 // C, from zen/kernel/hand_over.h
+// ... and the pointer to the target's ...
+loom::LoadResult lr = target.adopt(door);
+```
+
+- **Each copy has a mark**, `Kernel::loom_mark()`, 16 hexadecimal digits from the operating system's
+  random source. An offer names its maker's, so a Kernel's identity, which another copy may give
+  too, is never mistaken for one here.
+- **The door is C** (`zen/kernel/hand_over.h`): a version, its size and two slots, grown as the
+  [dynamic ABI](dynamic-abi.md) is. What the release says of the weave crosses as value bytes,
+  which the adopter's own gate admits; a door of another version, one that does not reach its slots,
+  or one that says what no gate admits is refused before anything changes.
+- **Only the offer's maker can open it.** The door shows the SHA-256 of the offer's number, by which
+  the maker knows its offer, and never the number. Each slot answers whoever names the number, and
+  tells anyone else that the release is to another offer, and nothing of the weave. A Kernel names
+  the number only to a door whose digest is of one of its open offers.
+- **The giver is asked twice**: as the door is opened, and again as it lets the weave go, when the
+  adopter runs it already. A giver that refuses then keeps it as it was, and nothing of it is left
+  on the adopter. After it has let go it may end, and its library may close: the weave's own image is
+  held by the adopter.
+- **The release outlives the adoption.** `Released` keeps the door, and is empty once the weave was
+  taken. A copy of Loom cannot ask another whether an offer is open, so a release to one that is not
+  is made and refused at its adoption; and of one offer a copy makes one release at a time.
+- **What waited for it** crosses as bytes and is admitted by the adopter's gate. An envelope of a
+  shape the weave does not accept has nothing to be read by there: it stays on the giver, whose turn
+  finds the weave gone. One the adopter's gate refuses all the same is in `Kernel::taken_in()`, in
+  the gate's words, since on the giver it is decided as moved.
+- **A boxed weave** ([below](#a-weave-built-as-a-webassembly-module)) is copied and not moved: its
+  box is a store of the copy of Loom that opened it.
+- `Kernel::given_away()` and `loom.kernel.Adopted` say which copy the other Kernel is in: a mark
+  beside its identity, and in `Adopted.giver` the mark, a slash and the identity.
+
+An image that carries a Loom and is closed while the process goes on is built under
+[the weave's build contract](#the-weave-build-contract), every object in it, as a weave's is, or on
+ELF it stays resident and shares static objects with the next one.
 
 ## Role truth
 
@@ -530,7 +577,8 @@ a consumer's build system is neither enumerated nor required to adopt it.
 ## Tests
 
 Suite `kernel` (load/unload/reload/candidate/admission lifetimes), `adoption` (a weave handed to
-another kernel: the offer, the move and the copy, what waited for it, its asks), `capabilities`
+another kernel: the offer, the move and the copy, what waited for it, its asks), `between_looms`
+(the same between two copies of Loom in the process, and doors no Loom made), `capabilities`
 (the message door), Zengine's lanes as the
 stranger-consumer proof. Suite `box` and the `box_reload` entry (the `box` gate,
 `LOOM_ENABLE_WASM`): the WebAssembly backend through real modules.
