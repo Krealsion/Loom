@@ -395,6 +395,45 @@ TEST_CASE("a field read as another kind, past the end or with nothing in it says
     loom_value_free(v);
 }
 
+TEST_CASE("the door's own misuse is a status, not a read through a null pointer or a value freed "
+          "under its caller") {
+    // Each of these crashed before the guards that answer them: a null type pointer was read as
+    // tokens (an access violation in type_from), and a value or list handed as its own field was
+    // moved into itself and then freed under the caller (a use after free the sanitizer caught).
+    // The door's own misuse has statuses of its own, apart from the gate's (DOOR-02).
+    const std::vector<LoomTypeToken> int_t{{LOOM_INT, nullptr}};
+
+    // A field that says it carries one token but gives a null pointer for it.
+    LoomSchema* out = nullptr;
+    LoomFieldSpec null_type{"x", 1, nullptr, 1, 1, 1};
+    CHECK(loom_schema_make(LOOM_FORM_RECORD, "NullType", 8, 1, &null_type, 1, &out, kNoWords) ==
+          LOOM_ERR_SHAPE);
+    CHECK(out == nullptr);
+
+    // A value set as its own field, and a list added to itself: refused, not taken, and the one
+    // handle stays the caller's, usable afterward.
+    LoomSchema* node = nullptr;
+    const std::vector<LoomTypeToken> any_t{{LOOM_ANY, nullptr}};
+    const std::vector<LoomFieldSpec> node_fields{field("next", any_t, 0)};
+    REQUIRE(loom_schema_make(LOOM_FORM_RECORD, "Node", 4, 1, node_fields.data(),
+                             node_fields.size(), &node, kNoWords) == LOOM_OK);
+    LoomValue* v = nullptr;
+    REQUIRE(loom_value_new(node, &v) == LOOM_OK);
+    CHECK(loom_value_set_value(v, 0, v) == LOOM_ERR_ARGUMENT);
+    std::size_t count = 0; // the value is still the caller's, so its shape still reads back
+    CHECK(loom_schema_field_count(loom_value_schema(v)) == 1);
+    loom_value_free(v);
+    loom_schema_free(node);
+
+    LoomList* l = nullptr;
+    REQUIRE(loom_list_new(&l) == LOOM_OK);
+    REQUIRE(loom_list_add_int(l, 5) == LOOM_OK);
+    CHECK(loom_list_add_list(l, l) == LOOM_ERR_ARGUMENT);
+    CHECK(loom_list_len(l) == 1); // still the caller's, with the one element it held
+    loom_list_free(l);
+    (void)count;
+}
+
 TEST_CASE("a value that does not conform has no bytes through the C door") {
     DoorShapes s;
     LoomValue* v = nullptr;
