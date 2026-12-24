@@ -30,6 +30,12 @@ One is the codec's own rule, pinned on a hand-built shape whose fields are optio
   DECODING (D1..D3)    an optional field a value left absent is left out of the decoded fields,
                        as encode leaves it out; a present zero or empty text is kept as said.
 
+How long a shape is waited for, with a clock of the test's own:
+
+  SHAPES (H1..H7)      a call's bound is the caller's, for the shape of its answer too: a host that
+                       describes it late is waited for as long as the caller allowed, and no longer.
+                       An answer whose shape has not come yet is kept, and the next wait reads it.
+
 And the command line's typing of ``--input name=value``:
 
   INPUTS (I1..I4)      a value is typed by the tool's declaration from the spellings the client
@@ -76,6 +82,38 @@ class StandInChannel(object):
 
     def close(self):
         pass
+
+
+class Clock(object):
+    """The time as the client is told it: it goes on only while the client waits."""
+
+    def __init__(self):
+        self.now = 100.0
+
+    def monotonic(self):
+        return self.now
+
+
+class LateChannel(StandInChannel):
+    """A stand-in whose frames come at a time of their own, by that clock."""
+
+    def __init__(self, clock):
+        StandInChannel.__init__(self)
+        self.clock = clock
+        self.due = []        # (when, frame)
+        self.described = []  # what was asked to be described
+        self.on_describe = lambda key: None
+
+    def describe(self, name, version):
+        self.described.append((name, version))
+        self.on_describe((name, version))
+
+    def read(self, timeout):
+        first = min([when for when, _ in self.due] + [self.clock.now + timeout])
+        self.clock.now = max(self.clock.now, min(first, self.clock.now + timeout))
+        out = [e for when, e in self.due if when <= self.clock.now]
+        self.due = [(when, e) for when, e in self.due if when > self.clock.now]
+        return out
 
 
 def main():
@@ -714,6 +752,78 @@ def main():
     check("I4 an int or a number that does not parse as a finite one is sent as written, not raised",
           unparsed == [{"count": "two"}, {"count": "3.5"}, {"share": "half"}, {"share": "nan"},
                        {"share": "inf"}], unparsed)
+
+    # ---- H: how long a shape is waited for -----------------------------------------------------
+    def late_connection():
+        """A client whose host describes a shape only after a while, by the test's own clock."""
+        clock = Clock()
+        c = connection()
+        c.channel = LateChannel(clock)
+        client.time = clock
+        return c, c.channel, clock
+
+    def described(name):
+        e = wire.Event("schema")
+        e.payload = values.envelope("zen.SchemaDesc", 1, {"name": name, "version": 1, "fields": []})
+        return e
+
+    def answer_of(corr, name):
+        e = delivered(corr, True)
+        e.payload = values.envelope(name, 1, {})
+        return e
+
+    def after(channel, clock, seconds, name):
+        channel.on_describe = lambda key: channel.due.append((clock.now + seconds, described(name)))
+
+    def outcome(do):
+        try:
+            return do()
+        except client.NotAnswered as err:
+            return err
+
+    try:
+        c, channel, clock = late_connection()
+        after(channel, clock, 40.0, "check.Late")
+        channel.due.append((clock.now + 1.0, answer_of(1, "check.Late")))
+        got = outcome(lambda: c.call("zen.Ack", {}, timeout=300.0))
+        check("H1 an answer whose shape is described after 40 s is returned to a caller who allowed "
+              "300", isinstance(got, client.Answer) and got.shape == "check.Late", got)
+
+        c, channel, clock = late_connection()
+        channel.due.append((clock.now + 1.0, answer_of(1, "check.Never")))
+        began = clock.now
+        got = outcome(lambda: c.call("zen.Ack", {}, timeout=3.0))
+        check("H2 a caller who allowed 3 s waits 3 s for it and no longer",
+              isinstance(got, client.NotAnswered) and abs(clock.now - began - 3.0) < 0.3,
+              (got, clock.now - began))
+        check("H3 and is told that the answer is there, unread, and that the ask was sent",
+              isinstance(got, client.NotAnswered) and got.there and got.sent and
+              "its answer is here" in str(got) and c.answered(1) and not c.done(1), got)
+        channel.due.append((clock.now + 1.0, described("check.Never")))
+        got = outcome(lambda: c.wait(1, 5.0))
+        check("H4 the next wait returns it: nothing that came was let go",
+              isinstance(got, client.Answer) and got.shape == "check.Never", got)
+
+        c, channel, clock = late_connection()
+        began = clock.now
+        got = outcome(lambda: c.call("check.Unknown", {}, timeout=4.0))
+        check("H5 where the ask's own shape is not described in time nothing was sent, and that is "
+              "said", isinstance(got, client.NotAnswered) and not got.sent and not got.there and
+              channel.sent == [] and abs(clock.now - began - 4.0) < 0.3, (got, channel.sent))
+
+        c, channel, clock = late_connection()
+        began = clock.now
+        got = outcome(lambda: c.schema("check.Unknown"))
+        check("H6 a shape asked for by itself has the client's own bound",
+              isinstance(got, client.NotAnswered) and
+              abs(clock.now - began - client.Connection.SCHEMA_TIMEOUT) < 0.3, (got, clock.now - began))
+        corr = c.ask("zen.Ack", {}, fire=True)
+        channel.due.append((clock.now, answer_of(corr, "check.Never")))
+        outcome(lambda: c.poll(0.1))
+        check("H7 a fire-and-forget ask whose answer cannot be read leaves the book, as a failure",
+              c.open_asks() == [] and len(c.fire_failures) == 1, (c.open_asks(), list(c.fire_failures)))
+    finally:
+        client.time = time
 
     failed = [name for name, ok in CHECKS if not ok]
     print("%d of %d checks held" % (len(CHECKS) - len(failed), len(CHECKS)), flush=True)

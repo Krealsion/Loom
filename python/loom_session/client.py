@@ -56,7 +56,14 @@ class DispatchRefused(Exception):
 
 
 class NotAnswered(Exception):
-    """No attested answer within the wait this client chose. The ask is still open."""
+    """No attested answer within the wait this client chose. The ask is still open.
+
+    ``sent`` is False when the wait ran out before the ask was sent, as its shape was not described
+    in time: then nothing acted. ``there`` is True when the answer has come and only the shape to
+    read it by has not: the owner has acted, and a later wait returns what it said."""
+
+    sent = True
+    there = False
 
 
 class UnknownShape(Exception):
@@ -86,12 +93,14 @@ class Answer(object):
 
 
 class _Pending(object):
-    __slots__ = ("shape", "version", "answer", "error", "settle", "settled", "asked_at", "fire")
+    __slots__ = ("shape", "version", "answer", "error", "settle", "settled", "asked_at", "fire",
+                 "unread")
 
     def __init__(self, shape, version, fire=False, settle=False):
         self.shape = shape
         self.version = version
         self.answer = None
+        self.unread = None  # the attested answer's delivery, while its shape is not known here
         self.error = None
         self.settle = bool(settle)  # settlement was ASKED for: a completion requirement
         self.settled = False        # settlement was OBSERVED: the host's Settled frame
@@ -107,6 +116,8 @@ class _Pending(object):
 
     def missing(self):
         """What this conversation is still short of, for a message a person can act on."""
+        if self.answer is None and self.unread is not None:
+            return "its answer is here, and the host has not described the shape to read it by"
         if self.answer is None and not self.settled:
             return "no attested answer and no settlement"
         if self.answer is None:
@@ -119,6 +130,13 @@ class Connection(object):
 
     #: The most conversations this client holds open at once.
     MAX_OPEN = 256
+
+    #: How long the host is waited for to describe a shape where no caller gave a bound.
+    SCHEMA_TIMEOUT = 10.0
+
+    #: Until when the caller of ``call`` or ``wait`` waits: a shape met on the way is waited for as
+    #: long as that, since describing it is part of the same answer.
+    _until = None
 
     def __init__(self, endpoint, credential, claimed="python", admit_timeout=10.0):
         host, _, port = endpoint.rpartition(":")
@@ -176,7 +194,7 @@ class Connection(object):
         if key in self._schemas:
             return self._schemas[key]
         self.channel.describe(name, int(version))
-        deadline = time.monotonic() + 10.0
+        deadline = self._until if self._until is not None else time.monotonic() + self.SCHEMA_TIMEOUT
         while True:
             # A nested lookup (decoding an arrival while this one waits) may already have taken
             # this reply off the queue and cached it: replies are FIFO and carry no correlation.
@@ -244,7 +262,7 @@ class Connection(object):
         """Has the one delivery Loom attests as THIS ask's answer arrived? On its own it is not
         completion when settlement was asked for -- ``done`` is the question for that."""
         p = self._book.get(corr)
-        return p is not None and p.answer is not None
+        return p is not None and (p.answer is not None or p.unread is not None)
 
     def poll(self, timeout=0.0):
         """Read whatever arrived within ``timeout`` seconds and settle what it answers."""
@@ -259,13 +277,22 @@ class Connection(object):
         if p is None:
             raise KeyError("no conversation %d on this connection" % corr)
         deadline = time.monotonic() + timeout
-        while not p.complete():
-            left = deadline - time.monotonic()
-            if left <= 0:
-                raise NotAnswered("%s (conversation %d) is still open after %.1fs: %s"
-                                  % (p.shape, corr, timeout, p.missing()))
-            for e in self.channel.read(min(left, 0.25)):
-                self._dispatch(e)
+        outer, self._until = self._until, deadline
+        try:
+            while not p.complete():
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    late = NotAnswered("%s (conversation %d) is still open after %.1fs: %s"
+                                       % (p.shape, corr, timeout, p.missing()))
+                    late.there = p.answer is not None or p.unread is not None
+                    raise late
+                if p.unread is not None:
+                    self._read_answer(p)
+                    continue
+                for e in self.channel.read(min(left, 0.25)):
+                    self._dispatch(e)
+        finally:
+            self._until = outer
         del self._book[corr]
         if p.error is not None:
             raise p.error
@@ -277,9 +304,18 @@ class Connection(object):
 
     def call(self, shape, fields=None, role=None, version=1, timeout=30.0, target=0,
              settle=False):
-        """Ask and wait. ``zen.Refused`` is raised as ``Refused``."""
-        a = self.wait(self.ask(shape, fields, version, role=role, target=target, settle=settle),
-                      timeout)
+        """Ask and wait. ``zen.Refused`` is raised as ``Refused``. ``timeout`` is for all of it: the
+        shapes that the ask and its answer are written in, and the answer."""
+        deadline = time.monotonic() + timeout
+        outer, self._until = self._until, deadline
+        try:
+            corr = self.ask(shape, fields, version, role=role, target=target, settle=settle)
+        except NotAnswered as e:
+            e.sent = False
+            raise
+        finally:
+            self._until = outer
+        a = self.wait(corr, max(0.0, deadline - time.monotonic()))
         if a.shape == "zen.Refused":
             raise Refused(a.get("reason", ""), a)
         return a
@@ -360,6 +396,18 @@ class Connection(object):
             elif p.answer is not None and p.answer.shape == "zen.Refused":
                 self.fire_failures.append((p.shape, Refused(p.answer.get("reason", ""))))
 
+    def _read_answer(self, p):
+        """The answer that has come for ``p``, read. While the host has not described its shape it
+        stays ``unread``: no more is lost than time, and the wait it belongs to says so."""
+        e = p.unread
+        try:
+            shape, version, fields = self.decode(e.payload)
+        except NotAnswered:
+            return
+        if p.answer is None:  # reading it may have waited, and met itself on the way
+            p.answer = Answer(shape, version, fields, e.sender, e.correlation, e.payload)
+        p.unread = None
+
     def _arrive(self, e):
         if e.kind in ("schema", "schema-none"):
             self._schema_replies.append(e)
@@ -389,8 +437,10 @@ class Connection(object):
             return
         p = self._book.get(e.correlation)
         if e.answers_ask and p is not None and p.answer is None and p.error is None:
-            shape, version, fields = self.decode(e.payload)
-            p.answer = Answer(shape, version, fields, e.sender, e.correlation, e.payload)
+            p.unread = e  # it has come, whatever becomes of reading it
+            self._read_answer(p)
+            if p.fire and p.unread is not None:  # nobody will wait for it again
+                p.error = NotAnswered("%s: %s" % (p.shape, p.missing()))
             return
         # AN OBSERVATION WORD is ordinary speech too, but it belongs to a subscription: numbered,
         # checked for holes there, and never dropped silently into the bounded deque below.
