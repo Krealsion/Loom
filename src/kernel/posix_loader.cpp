@@ -17,6 +17,7 @@
 #include <sys/mman.h>
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstddef>
@@ -323,9 +324,47 @@ bool stands_for_path(void* held, const std::string& path, const FileSeen& now) {
     return record.file == now;
 }
 
+#if defined(__linux__)
+/// How a library that ends before its own headers say it does is spoken of, or nothing when it
+/// does not, or is no library at all, which the loader says in its own words. The loader maps
+/// what the headers name and reads it without asking how long the file is, and a page past a
+/// file's end is no error it can return: the process is ended by a signal. A file that a build
+/// or a copy is still writing is met so.
+std::string cut_short(const std::string& file) {
+    std::ifstream in(file, std::ios::binary | std::ios::ate);
+    const auto size = static_cast<std::uintmax_t>(std::streamoff(in.tellg()));
+    ElfW(Ehdr) head{};
+    if (!in.seekg(0) || !in.read(reinterpret_cast<char*>(&head), sizeof head) ||
+        std::memcmp(head.e_ident, ELFMAG, SELFMAG) != 0 ||
+        head.e_phentsize != sizeof(ElfW(Phdr))) {
+        return {};
+    }
+    std::uintmax_t end = head.e_phoff + std::uintmax_t{head.e_phnum} * sizeof(ElfW(Phdr));
+    in.seekg(static_cast<std::streamoff>(head.e_phoff));
+    ElfW(Phdr) part{};
+    for (unsigned i = 0;
+         i < head.e_phnum && in.read(reinterpret_cast<char*>(&part), sizeof part); ++i) {
+        if (part.p_type == PT_LOAD) {
+            end = std::max(end, std::uintmax_t{part.p_offset} + part.p_filesz);
+        }
+    }
+    if (end <= size) {
+        return {};
+    }
+    return file + ": the file ends after " + std::to_string(size) + " of the " +
+           std::to_string(end) + " bytes its headers name; it is still being written, or was cut";
+}
+#endif
+
 /// Opens `file` with the platform's loader, or returns nullptr with the loader's words in
-/// `error`.
+/// `error`, or with this file's own where the loader would not live to say any.
 void* open_image(const std::string& file, std::string& error) {
+#if defined(__linux__)
+    error = cut_short(file);
+    if (!error.empty()) {
+        return nullptr;
+    }
+#endif
     const LoaderCounts before = loader_counts();
     keep_records(before);
     ::dlerror();
