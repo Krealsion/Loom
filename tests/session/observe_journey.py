@@ -169,9 +169,17 @@ def main():
 
         return until(none, seconds, "link %s to carry nothing" % name), last.get("line")
 
-    if not check("F1 the session serves, both links admitted by the far host",
-                 until(lambda: links() == {"far": "admitted", "other": "admitted"}, 60,
-                       "both links"), links() if host.poll() is None else "host ended"):
+    def serving():
+        # The links come up by themselves. The probe's vocabulary and the run manager are started at the
+        # host's console, one line after the other, so the manager answers once both are there.
+        if links() != {"far": "admitted", "other": "admitted"}:
+            return False
+        with Session.attach(session_dir) as s:
+            return s.tools() is not None
+
+    if not check("F1 the session serves: both links admitted by the far host, and the run manager answers",
+                 until(serving, 60, "both links and the run manager"),
+                 links() if host.poll() is None else "host ended"):
         return finish(args)
 
     def run(s, name, plan, link="far", wait=120):
@@ -462,4 +470,10 @@ def finish(args):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    finally:
+        # A driver that fell has asked nobody to end, and a host that is left keeps the folder of the next run.
+        for p in PROCS:
+            if p.poll() is None:
+                p.kill()
