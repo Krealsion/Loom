@@ -17,10 +17,12 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <winsock2.h> // recv/SOCKET for the accepted-connection case, before windows.h
 #include <windows.h>
 #else
 #include <csignal>
 #include <fcntl.h>
+#include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -251,6 +253,56 @@ TEST_CASE("port: a program a host started does not keep the host's port") {
     REQUIRE_MESSAGE(started.port() != 0, started.first_line());
     bridge_close(first);
     bridge_close(listen_on(port));
+}
+
+// A host accepts a guest, then starts a child that inherits every handle it may. Were the accepted
+// connection one of them, the child would keep it open after the host closed it, and the guest
+// would not be told the host is gone. The guest's read returns end-of-stream only when no inherited
+// copy of the accepted socket is left.
+TEST_CASE("port: a program a host starts does not keep a connection the host has accepted") {
+    const socket_t listener = listen_on(0);
+    const std::uint16_t port = bridge_socket_port(listener);
+    const socket_t guest = connect_to(port);
+    const socket_t accepted = accept_from(listener);
+    {
+        // The child holds every inheritable handle for as long as it lives (OtherHost sleeps in
+        // its own serve loop); it is started AFTER the accept, so it inherits the accepted socket
+        // unless that socket refuses to be inherited.
+        const OtherHost child(0);
+        REQUIRE_MESSAGE(child.port() != 0, child.first_line());
+        bridge_close(accepted);
+        bridge_close(listener);
+        // A short receive timeout, so a read returns when nothing comes rather than blocking: were
+        // the accepted socket inherited by the child, no end-of-stream would ever arrive.
+#ifdef _WIN32
+        const DWORD timeout = 20;
+        ::setsockopt(static_cast<SOCKET>(guest), SOL_SOCKET, SO_RCVTIMEO,
+                     reinterpret_cast<const char*>(&timeout), sizeof timeout);
+#else
+        struct timeval timeout{0, 20000};
+        ::setsockopt(guest, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+#endif
+        // The guest's connection is fully closed, so its read is told end-of-stream (recv 0),
+        // not left waiting on a copy the child holds.
+        char byte = 0;
+        bool eof = false;
+        for (int i = 0; i < 100 && !eof; ++i) {
+#ifdef _WIN32
+            const int n = ::recv(static_cast<SOCKET>(guest), &byte, 1, 0);
+#else
+            const long n = ::recv(guest, &byte, 1, 0);
+#endif
+            if (n == 0) {
+                eof = true; // the connection is fully closed: nobody holds the other end
+            } else if (n < 0) {
+                continue; // the receive timed out; try again until the bound
+            } else {
+                break; // a byte: nobody sent one, so this would be a fault of its own
+            }
+        }
+        CHECK(eof);
+    }
+    bridge_close(guest);
 }
 
 } // TEST_SUITE("bridge")

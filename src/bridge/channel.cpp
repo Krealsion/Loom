@@ -588,6 +588,10 @@ socket_t bridge_accept(socket_t listener, bool* would_block, std::string* err) {
         }
         return kInvalidSocket;
     }
+    // As a connecting and a listening socket are (set_cloexec, #63): a child a host starts while
+    // this connection is open must not keep it alive after the host has closed it. Windows makes
+    // an accepted socket inheritable; the listener's own flag does not reach it.
+    set_cloexec(static_cast<socket_t>(a));
     return static_cast<socket_t>(a);
 #else
     const int a = ::accept(listener, nullptr, nullptr);
