@@ -391,6 +391,33 @@ TEST_CASE("a weave rebuilt at the path it was loaded from reloads as the rebuild
     CHECK(entries_in(at.parent_path()) == 1);
 }
 
+#if defined(__linux__)
+TEST_CASE("a library that is not written to its end is refused, and the process goes on") {
+    // What a host meets that looks at a build folder while a build, or a copy, still writes there.
+    // The loader itself would read past the file's end, and end the process by a signal.
+    namespace fs = std::filesystem;
+    const fs::path at = built_in("half-written");
+    const fs::path half = at.parent_path() / "half.so";
+    fs::copy_file(at, half);
+    const std::uintmax_t whole = fs::file_size(at);
+    Switchboard bus;
+    Kernel kernel(bus, sbfx::fixture_admission());
+    // Within what the loader maps: most of a Debug image is what a debugger reads, and is after it.
+    for (const std::uintmax_t size : {whole / 20, std::uintmax_t{100}}) {
+        CAPTURE(size);
+        fs::resize_file(half, size);
+        const LoadResult lr = kernel.load("t", half.string());
+        CHECK_FALSE(lr.ok);
+        CHECK(lr.error.find("it is still being written, or was cut") != std::string::npos);
+        CHECK(lr.error.find(std::to_string(size) + " of the ") != std::string::npos);
+    }
+    // Written to its end, it is a library like another.
+    fs::copy_file(at, half, fs::copy_options::overwrite_existing);
+    const LoadResult lr = kernel.load("t", half.string());
+    CHECK_MESSAGE(lr.ok, lr.error);
+}
+#endif
+
 TEST_CASE("a weave rebuilt and reloaded from its path again and again answers as the last build") {
     // A maker's loop. Each round meets the path in another state: held by the build first loaded,
     // then free once that build is closed, then held by a build this kernel opened by the path

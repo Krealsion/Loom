@@ -112,6 +112,11 @@ that cannot be removed is refused the same way. A refused reload leaves the incu
 was. A name with no folder in it names no file, and the loader searches for it as it always
 has.
 
+On Linux a library that ends before its own headers say it does is refused after `open failed: `,
+with how much of it is there. The platform's loader would read past the file's end, and Linux ends a
+process that does. A host that watches a build folder meets such a file while a build or a copy still
+writes it, and opens it whole at its next try.
+
 On Windows there is no private copy, since a copy loaded in the library's place could not be
 removed while it is loaded. A path whose held module was mapped from another file than the one
 there now is refused instead ([opening a weave on Windows](#opening-a-weave-on-windows)).

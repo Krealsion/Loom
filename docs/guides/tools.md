@@ -213,6 +213,12 @@ cmake -S . -B build -DLOOM_ENABLE_WASM=ON -DLOOM_WASMTIME_DIR=<wasmtime-v50.0.0-
       -DLOOM_WASI_SDK=<wasi-sdk-34.0-x86_64-linux>
 ```
 
+A program on Linux carries Wasmtime in itself, from the archive in that release. A library that hosts
+modules and is itself unloaded and loaded again wants `-DLOOM_WASMTIME_SHARED=ON` instead: Wasmtime
+starts threads that last as long as the process, so an image that carries it is never unloaded. It is
+linked to `libwasmtime.so` then, which the process has to find, as it finds any library of its own, or to
+have loaded by that name before.
+
 A module is the same file on every platform, so a build without a wasi-sdk can read the
 suite's modules from another build's `wasm/` directory with `-DLOOM_WASM_MODULES=<dir>`
 instead of `LOOM_WASI_SDK`; that is how a Windows build gets them.
