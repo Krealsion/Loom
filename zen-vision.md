@@ -1,34 +1,74 @@
-Zen – An invitation to a Serious Playground
+# Zen – An invitation to a Serious Playground
+
+## Why
+
+"Everyone you will ever meet knows something you don't." -Bill Nye
+
+We each live complex, rich lives unlike any other. This unique experience shapes who we are, resulting in a vast spectrum of perspectives across humanity. No matter how similar two people are, they will never be the exact same. This separation is both a blessing and a curse often called "the human condition".
+
+This difference is where the value we can contribute to the world comes from.
+
+I believe there are two responsibilities we as humans have:
+- Do the best you can to improve life on Earth
+- Help others do the best they can to improve life on Earth
+
+This project's aim is to support those two stewardship roles by letting people use their unique strengths to their full potential.
+
+Unfortunately, both of these responsibilities have been made to seem lesser by a society that teaches self-prioritization. This self-serving ideology has sown poisonous seeds inside the minds of the people.
+
+You are not that, and you were never that. The voice you hear that tells you to help others is not a failure to help yourself, it's the point of being alive. Give no more harbor to the hesitation that holds you back.
+
+I hope to empower people to break away from this self-centered ecosystem, the one that encourages building financial moats in order that their improvements to life are locked behind a bridge they toll forever. I want to move into one that is sharing, encourages experimentation without judgement, and inspires new ways to improve the life of all peoples.
+
+I believe the best way to do this is to give regular people access to the kind of creation that's best at providing tangible value across the world with little to no manufacturing and distribution cost: software.
+
+To let people use their unique perspective to improve the world in a way only they could see.
+
+*"Rising tides raise all ships."*
 
 ## The Problem
-The act of digital creation is currently one of incredible individual friction. There is a vast difference between the human mind and code, and while each side holds incredible value, bridging that gap is a task requiring either generations of knowledge or reliance on third-party libraries. Computers do some things exceptionally well and we should try to harness this power, but we need a way to do it in a human way.
 
-The problem is the complexity of the underlying systems. While access through libraries or API's online can provide great power with little effort, they also naturally add potentially dangerous layers of code that are hard for new programmers to grasp, and hard to scale outward smoothly, even within advanced codebases due to how rapid technologies change.  Pair this with that they often have poorly-kept documentations, especially at the fringes, or worse, they themselves are partial compositions of libraries with security flaws, and the situation is untenable.
+The act of digital creation is currently one of incredible individual friction. There is a vast difference between the human mind and code, and while each side holds incredible value, bridging that gap is no easy task. To effectively turn your intent and desires into something tangible requires either generations' worth of knowledge, or reliance on third-party libraries which leads to a deficiency in understanding. While you do not need to understand everything–you can write software fine without knowing hardware architecture, for example–excessive offloading with no ability to go in and understand if you tried is a serious problem.
 
+Computers do some things exceptionally well. Bounded tasks like math and data visualization, for example. While we should try to harness that power to serve us, we need to do it in a way humans can effectively understand and control. Unfortunately, the code you use is often layered in its complexity so far down that to start to dig is to bury yourself in the gaps of your knowledge. 
+
+The most dangerous expression of the complexity is in the potential security flaws in code you didn't write and never read. Less dangerous, but equally important, is the temptation to build fast which leads to failing fast without the minimum required skills to learn from the mistakes. These problems compound with the rapidity of technology's change, and the pressure to adapt to them.
 
 ## The Loss
-I want to return to the days of playground collaboration, building something just for the fun of it, and the joy of doing something challenging. Challenging, not *difficult*. Much of the joy of initial learning is fleeting. Getting a pixel to move on a screen might have once sparked joy, but now we have an AI that can build with proficiency and speed, and the small things are back to feeling just like that: *small*. There is an importance in learning these things still, but it feels tragically hollow.
 
-But what if there were new ways to move pixels? What if you could add a filter on everything? What if you could design whatever your heart dreamed of? What if you were a kid again and you still had starry eyes?
+I want to return to the days of playground collaboration, of pushing the bounds of what is considered possible, and the joy of building something challenging simply because you can. Challenging, not *difficult*. Sadly, much of the original joy of learning is now fleeting if present at all. Getting a pixel to move on a screen might have once sparked joy, but now, one is under so much pressure to perform and be productive that the small things are back to feeling just like that: *small*. There is still an importance in learning these small things, but it feels tragically hollow under the given conditions.
+
+But what if these simple things were made new and exciting again? What if you could redefine drawing in your own terms? Or utilize code like an artist utilizes paint? 
+
+What if you could design whatever your heart dreamed of?
 
 What if being purposeless *was* the purpose?
 
-Art is never finished, only abandoned, and the most tragic part is most of it never gets shared because the artist never found the right tools to make the art satisfy them. Games and tools lost to time because they were never ready enough—because it was too hard to share.
+"Art is never finished, only abandoned" -after Paul Valéry
 
+The most tragic part of that is the projects that never get shared because the artist couldn't find the right tools to create what could satisfy their vision. Or games and tools never given their fair chance because they were never "ready enough."
 
-### AI
-AI's existence was quickly abused by fools chasing a quick profit by using the new technology as a magic silver bullet. My stance is quite contrary: it should strengthen your gaps and empower you to achieve your dreams — not replace the dreams or the effort required to achieve them. This stance has obvious merit, but AI has not been treated with this level of respect by the majority of its users. This misuse has led to the categorical term of "AI slop" and is a much more widely used method of creation than it deserves to be, much to my dismay. To me the solution to the plague of AI replacing thought is: *the facilitation of the human spirit*.
+### Large Language Model Artificial Intelligence
 
+My overall opinion is that Large Language Models are a powerful tool that can amplify your capabilities or augment them to a baseline, for better or for worse.
 
+The proficiency of LLMs is a boon that has been abused. Fools have tried to use it as a silver bullet while chasing a quick profit, or used it to replace the most critical aspect of creation: understanding.
 
-*Tools are powerful in the right hands → Understanding tools is how you become the right hands → The right hands build even better tools → A schematic shared is a toy offered, and should be built with care.*
+My stance is that its use should strengthen your gaps and empower you to achieve your dreams—not replace the dreams or the effort required to achieve them. This stance seems obvious, but AI has not been treated with this level of respect by an annoyingly loud group of its users. The serial misuse of generated content has led to the categorical term of "AI slop" which, much to my dismay, has not seemed to deter its creation.
+
+To me the only solution to the plague of LLM misuse and overuse is *the facilitation of human collaboration and the spirit of love it brings*.
+
 ## Zen — my answer
 
-Zen exists to put power in people's hands, in a safe environment, to let them build things they care about, learn new concepts, explore what's possible, grow their skillset, share what they made, teach others, and steward the digital landscape.
+*Tools are powerful in the right hands → Understanding tools is how you become the right hands → The right hands build even better tools → A schematic shared is a toy offered, and both should be built with care.*
 
-To allow people to show love through digital creation. To craft without desire for profit. To just say, "Look, I was here." To express solely for the purpose of being appreciated. To love *out loud*.
+Zen exists to put power in people's hands, in a flexible environment, so they can build things they care about, learn new concepts, explore what's possible, grow their skillset, share what they made, teach others, and steward the digital landscape they are a part of.
 
-To create things for fun, to share with friends, to work on together, to challenge yourself with, to build interesting things accidentally, to dare to *dream fearlessly*.
+It's built—
+
+To help people to show love through digital creation. To encourage the craft in spite of profit potential. To let you express yourself and say, "look, I was here." To enable you to love *out loud*, so that you may be appreciated.
+
+To be an accessible ecosystem for collaboration. To challenge ideas and be challenged by them. To build interesting things accidentally. To dare to *dream fearlessly*.
 
 *To build the things you always wished existed.*
 
@@ -36,51 +76,32 @@ I always wished for something like Zen, and I hope I can help you make your own 
 
 ---
 
-## Why
+## Love
 
-I'll say it plainly, because I want it impossible to misread:
+*"Hate cannot drive out hate, only love can do that"* -Martin Luther King Jr.
+
+To end, I'll say it plainly, because I want it impossible to misread:
 
 **I built this to foster love.**
 
-Love for art. Love for making. Love for the work itself. And love for each other — for the strangers whose half-finished dreams you'll pick up and carry, and the ones who will someday pick up yours.
+Love for art. Love for making. Love for the work itself. And love for each other — for the strangers whose half-finished dreams you'll pick up and nurture anew, and the ones who will someday pick up yours.
 
-There are people, and companies, who have spent decades narrowing what computers are *for* — fencing off the power, renting the freedom back, teaching everyone that creation is a thing you *consume* instead of a thing you *do*. Then there are the corporations that have the resources and influence to greatly influence their community in a positive way, but instead treat humans as cattle to be farmed. To all of that, quietly and completely:
+There are people, and companies, who have spent decades narrowing what computers are *for* — fencing off the power, renting the freedom back, teaching everyone that creation is a thing you *consume* instead of a thing you *do*. 
+
+To the corporations that have the resources and influence to empower their community but instead treat humans as cattle to be farmed for data and profit, I say, quietly and completely:
 
 ***I will love to spite your hate.*** 
 
-To those I spite, you may use this gift too. This freedom I give freely, and I hope it softens your cruel heart. Just know everyone holds the same power you do.
+You may use this gift too, I give this freely to all, but I hope it softens your cruel heart. And if you reject that idea, just know everyone holds the same power you do.
 
 ---
 
-*A note on the name.*
+## Closing
 
-*Alan Watts spent his life trying to get people to see one simple, slippery thing: that existence is not a problem to be solved but a game to be played — that the point of the music is not to arrive at the final note, and the point of the dance is not to reach the far side of the floor. He is where this gets its name, and its spirit: play, held as the most serious thing there is. I am still learning what he meant.*
-
-*The name is a promise to keep learning. It is the thing I am still learning to be.*
+*Alan Watts chose to spend his life entertaining while trying to get people to see a simple, yet elusive, thing: that existence is not a problem to be solved but a game to be played — that the point of the music is not to arrive at the final note, and the point of the dance is not to reach the far side of the floor. He is where this gets its root name, and its spirit of play, which is held as the most serious thing.*
 
 *This is Zen.*
 
-
-## The Workshop
-
-None of that would matter if it were only a feeling. So here is what Zen actually hands you — and the first thing to know is that **every tool here is made of the same stuff as the things you'll build with it.** The workshop is built from the same material as the work, which means you can crack any of it open and change it. Nothing is locked. Nothing is special. Nothing is above you.
-
-**A place to wire ideas without writing code** — snap pieces together in a flowchart and watch a real, running program take shape. Not a drawing of a program. The program itself.
-
-**A place to write code when you're ready for it** — and the moment the flowchart isn't enough, drop into real code for just the piece you care about, in the same breath, without leaving. There is no wall between the easy way and the real way. They're two views of the same thing.
-
-**A place to build, run, and test what you make** — press a button, watch it come alive, reach inside it while it's *still running*, change it, and watch it keep going without missing a beat. Fix the bug mid-game. Nothing has to stop.
-
-**A place to find what others have made** — and build on it, and see whose hands made it, honestly, always. Someone else's half-finished dream, right there, waiting for you to pick it up. Your dream, right there, for the next person.
-
-**A place to see inside the running thing** — every message, every moving part, laid bare for you to watch and learn from and poke at. The machine has no secrets from the person using it.
-
-**A place that keeps you safe while you dare** — you can *see* exactly what's protected and what isn't, and move anything into safety with a single choice. You are never trusting something you can't inspect.
-
-And when you're new to all of it, something to teach you as you go — never in your way, never required, there when you want it and silent when you don't.
-
-All of it, peers. All of it, yours to change. All of it, one playground — where the beginner and the veteran are doing the *same thing*, at different heights.
-
-
-
 ***Build. Learn. Explore. Grow. Share. Teach. Steward.***
+
+Glory to the King, Jesus Christ. His Love is what kept my hope alive.
